@@ -525,6 +525,8 @@ export const ConfigSchema = z.object({
   // plain text scan with no extra LLM call. 0 disables the middle scan.
   diaryMaxInputChars: z.number().int().min(10_000).max(2_000_000).default(50_000),
   diaryMiddleScanChars: z.number().int().min(0).max(200_000).default(8_000),
+  // Separate escaped-source budget for each reflector pass; opt in for long evidence.
+  reflectorSourceMaxChars: z.number().int().min(10_000).max(200_000).default(20_000),
   dedupSimilarityThreshold: z.number().default(0.85),
   // Embedding cosine similarity at which the curator treats a new rule as a
   // rewording of an existing one and reinforces it instead of adding it.

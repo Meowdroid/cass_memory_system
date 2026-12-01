@@ -51,6 +51,7 @@ export function createTestConfig(overrides: Partial<Config> = {}): Config {
     projectRuleRouting: "off",
     diaryMaxInputChars: 50_000,
     diaryMiddleScanChars: 8_000,
+    reflectorSourceMaxChars: 20_000,
     cliSubprocessCwd: DEFAULT_CLI_SUBPROCESS_CWD,
     dedupSimilarityThreshold: 0.85,
     semanticDedupThreshold: 0.75,

@@ -107,9 +107,34 @@ export interface SafeCassSearchResult {
 
 // --- Helpers ---
 
+export interface OpenCodeV2Source {
+  sessionID: string;
+  parentID?: string;
+  projectID?: string;
+  agent?: string;
+  workspace: string;
+}
+
 interface SessionRenderOptions {
   /** Include executed tool inputs/results for reflection, not automatic rule attribution. */
   includeToolEvidence?: boolean;
+  /** Original explicit native export metadata, not an independently verified approval. */
+  openCodeSource?: OpenCodeV2Source;
+}
+
+function openCodeV2Source(value: any): OpenCodeV2Source | undefined {
+  const info = value?.info;
+  if (typeof info?.id !== "string" || !/^ses_[A-Za-z0-9_-]+$/.test(info.id)
+      || typeof info?.location?.directory !== "string" || !info.location.directory.trim()) return undefined;
+  if (info.parentID != null && (typeof info.parentID !== "string" || !/^ses_[A-Za-z0-9_-]+$/.test(info.parentID)
+      || info.parentID === info.id)) return undefined;
+  return {
+    sessionID: info.id,
+    ...(info.parentID ? { parentID: info.parentID } : {}),
+    ...(typeof info.projectID === "string" ? { projectID: info.projectID } : {}),
+    ...(typeof info.agent === "string" ? { agent: info.agent } : {}),
+    workspace: info.location.directory,
+  };
 }
 
 const MAX_SESSION_CONTENT_DEPTH = 32;
@@ -176,6 +201,20 @@ function renderToolOutput(value: unknown, options: SessionRenderOptions, depth: 
 
 function formatToolEntry(entry: any, options: SessionRenderOptions, depth: number): string | null {
   if (!options.includeToolEvidence || !entry || typeof entry !== "object") return null;
+  // Native OpenCode 2.x exports keep the whole call lifecycle in one ToolPart.
+  if (entry.type === "tool" && typeof entry.name === "string" && typeof entry.id === "string"
+      && entry.state && typeof entry.state.status === "string") {
+    const state = entry.state;
+    const call = toolLabel("call", entry.name, entry.id);
+    const input = renderToolData(state.input);
+    const result = toolLabel("result", entry.name, entry.id, state.status === "error");
+    // Do not feed installed skill bodies into a memory rule extractor.
+    if (entry.name === "skill") return [call + " " + input, result + " [skill body omitted]"].join("\n");
+    const output = state.status === "error"
+      ? renderToolData(state.error)
+      : renderToolOutput(state.content, options, depth + 1);
+    return [call + " " + input, result + " status=" + state.status + (output ? " " + output : "")].join("\n");
+  }
   if (entry.type === "tool_use" || entry.type === "function_call" || entry.type === "custom_tool_call") {
     return `${toolLabel("call", entry.name ?? entry.tool, entry.call_id ?? entry.id)} ${renderToolData(entry.arguments ?? entry.input)}`.trimEnd();
   }
@@ -229,6 +268,14 @@ function coerceContent(raw: any, options: SessionRenderOptions = {}, depth = 0):
 }
 
 function formatSessionEntry(entry: any, options: SessionRenderOptions): string | null {
+  if (options.openCodeSource && entry?.type === "synthetic" && !options.includeToolEvidence) return null;
+  if (options.openCodeSource && entry?.type === "skill") {
+    return options.includeToolEvidence ? "[skill body omitted]" : null;
+  }
+  if (options.openCodeSource && entry?.type === "idle") {
+    return options.includeToolEvidence
+      ? "[native idle " + String(entry.id ?? "") + "] " + renderToolData(entry.outcome) : null;
+  }
   if (entry?.thought === true || NON_TEXT_CONTENT_TYPES.has(entry?.type)) return null;
   if (!options.includeToolEvidence && (TOOL_CONTENT_TYPES.has(entry?.type) || entry?.role === "tool"
       || entry?.role === "function" || entry?.message?.role === "tool" || entry?.functionCall || entry?.functionResponse)) return null;
@@ -267,9 +314,13 @@ function formatSessionEntry(entry: any, options: SessionRenderOptions): string |
     }
   }
   if (parts.length === 0) return null;
-  const speaker = entry?.role || entry?.type || entry?.agent;
+  let speaker = entry?.role || entry?.type || entry?.agent;
+  if (options.openCodeSource && entry?.type === "user") {
+    speaker = options.openCodeSource.parentID ? "parent_agent_handoff" : "primary_session_user";
+  }
   const joined = parts.join("\n");
-  return speaker ? `[${speaker}] ${joined}` : joined;
+  const messageId = options.openCodeSource && typeof entry?.id === "string" ? " " + entry.id : "";
+  return speaker ? "[" + speaker + messageId + "] " + joined : joined;
 }
 
 function joinMessages(entries: any[], options: SessionRenderOptions = {}): string | null {
@@ -1171,7 +1222,22 @@ export async function cassExportRecordSnapshot(
   cassPath = "cass",
   runner: CassRunner = DEFAULT_CASS_RUNNER,
   timeoutSeconds = DEFAULT_CASS_EXPORT_TIMEOUT_SECONDS,
-): Promise<{ records: unknown[] | null; malformedLines: number }> {
+): Promise<{ records: unknown[] | null; malformedLines: number; openCodeSource?: OpenCodeV2Source }> {
+  // An explicitly supplied native 2.x export is the original record stream.
+  // The searchable CASS index is intentionally normalized and can lose
+  // call IDs, inputs, errors and child provenance. Prefer the original file.
+  if (path.extname(sessionPath).toLowerCase() === ".json") {
+    try {
+      const parsed = JSON.parse((await readBoundedFile(expandPath(sessionPath), RECORDS_FALLBACK_MAX_BYTES)).replace(/^\uFEFF/, ""));
+      const openCodeSource = openCodeV2Source(parsed);
+      if (typeof parsed?.info?.id === "string" && parsed.info.id.startsWith("ses_") && Array.isArray(parsed.messages)) {
+        if (!openCodeSource || parsed.messages.some((record: any) => typeof record?.id !== "string" || typeof record?.type !== "string")) {
+          return { records: null, malformedLines: 1 };
+        }
+        return { records: parsed.messages, malformedLines: 0, openCodeSource };
+      }
+    } catch { /* Non-native or unreadable files use the existing export/fallback path. */ }
+  }
   try {
     const { stdout } = await runner.execFile(
       expandPath(cassPath),
@@ -1455,7 +1521,9 @@ export function readSessionMetadata(sessionPath: string): SessionMetadata {
       // messages array. Metadata beyond the bounded prefix remains unknown.
       const json = truncated ? completeJsonPrefix(head) : head;
       if (!json) return {};
-      const parsed: unknown = JSON.parse(json);
+      const parsed: unknown = JSON.parse(json.replace(/^\uFEFF/, ""));
+      const source = openCodeV2Source(parsed);
+      if (source) return { agent: "opencode", workspace: source.workspace };
       const messages = (parsed as { messages?: unknown } | null)?.messages;
       records = Array.isArray(parsed) ? parsed : [parsed, ...(Array.isArray(messages) ? messages : [])];
     } else {
@@ -1685,8 +1753,11 @@ export async function findUnprocessedSessions(
 export function formatSessionRecords(records: unknown[], config: Config, options: SessionRenderOptions = {}): string {
   const joined = joinMessages(records, options);
   if (!joined) return "";
+  const source = options.openCodeSource && options.includeToolEvidence
+    ? "[Native OpenCode source metadata; not independent approval] " + JSON.stringify(options.openCodeSource) + "\n"
+    : "";
   const sanitizeConfig = getSanitizeConfig(config);
-  return sanitize(joined, {
+  return sanitize(source + joined, {
     ...sanitizeConfig,
     extraPatterns: compileExtraPatterns(sanitizeConfig.extraPatterns),
   });

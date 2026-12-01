@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { type CassRunner, cassExpand, cassExport, cassExportRecords, cassExportRecordSnapshot, formatSessionRecords, handleSessionExportFailure, isCmSubprocessSession } from "../src/cass.js";
+import { type CassRunner, cassExpand, cassExport, cassExportRecords, cassExportRecordSnapshot, formatSessionRecords, readSessionMetadata, handleSessionExportFailure, isCmSubprocessSession } from "../src/cass.js";
 import { tagCmSubprocessPrompt } from "../src/subprocess-tag.js";
 import { createTestConfig } from "./helpers/factories.js";
 
@@ -256,5 +256,56 @@ describe("session tool evidence", () => {
     const rendered = await cassExport(file, "text", "/nonexistent/cass", config);
     expect(rendered).toContain("bun run build");
     expect(rendered).toContain("Build failed: missing generated schema");
+  });
+});
+
+describe("native OpenCode V2 original export", () => {
+  it("keeps original records, child provenance and tool evidence, excluding skill body and synthetic feedback", async () => {
+    const messages = [
+      { id: "msg_user", type: "user", text: "Original parent instructions" },
+      { id: "msg_notice", type: "synthetic", text: "Native child notification" },
+      { id: "msg_assistant", type: "assistant", content: [
+        { type: "tool", id: "tool_failed", name: "shell", state: { status: "error", input: { command: "test --case real" }, error: { message: "assertion failed" } } },
+        { type: "tool", id: "tool_passed", name: "shell", state: { status: "completed", input: { command: "test --case fixed" }, content: [{type: "text", text: "verified test receipt"}] } },
+        { type: "tool", id: "tool_skill", name: "skill", state: { status: "completed", input: { name: "testing" }, content: [{type: "text", text: "PRIVATE_SKILL_BODY"}] } },
+        { type: "reasoning", text: "PRIVATE_REASONING" },
+        { type: "text", text: "Final result." },
+      ] },
+      { id: "msg_idle", type: "idle", outcome: "succeeded" },
+    ];
+    const info = { id: "ses_child", parentID: "ses_root", projectID: "project-a", agent: "executor", location: { directory: path.resolve("fixture-workspace") } };
+    const file = await writeTempSession(".json", JSON.stringify({ info, messages }));
+    let exports = 0;
+    const runner: CassRunner = {
+      execFile: async () => { exports++; return { stdout: "[]", stderr: "" }; },
+      spawnSync: () => { throw new Error("unexpected subprocess"); },
+      spawn: () => { throw new Error("unexpected subprocess"); },
+    };
+    const result = await cassExportRecordSnapshot(file, "cass", runner);
+    expect(exports).toBe(0);
+    expect(result.records).toEqual(messages);
+    expect(result.malformedLines).toBe(0);
+    expect(result.openCodeSource?.parentID).toBe(info.parentID);
+    expect(readSessionMetadata(file)).toEqual({ agent: "opencode", workspace: info.location.directory });
+    const text = formatSessionRecords(result.records!, createTestConfig(), { includeToolEvidence: true, openCodeSource: result.openCodeSource });
+    for (const item of ["ses_child", "ses_root", "project-a", "not independent approval", "[parent_agent_handoff msg_user]", "Native child notification", "tool_failed", "test --case real", "assertion failed", "tool_passed", "verified test receipt", "succeeded"]) expect(text).toContain(item);
+    expect(text).not.toContain("PRIVATE_SKILL_BODY");
+    expect(text).not.toContain("PRIVATE_REASONING");
+    const grading = formatSessionRecords(result.records!, createTestConfig(), { openCodeSource: result.openCodeSource });
+    for (const item of ["tool_failed", "assertion failed", "verified test receipt", "Native child notification", "PRIVATE_SKILL_BODY", "PRIVATE_REASONING"]) expect(grading).not.toContain(item);
+    expect(grading).toContain("[parent_agent_handoff msg_user]");
+    expect(grading).toContain("Final result.");
+  });
+});
+
+describe("native OpenCode V2 malformed provenance", () => {
+  it("does not fall through to a flattened exporter for invalid parent metadata", async () => {
+    const file = await writeTempSession(".json", JSON.stringify({
+      info: { id: "ses_child", parentID: "ses_child", location: { directory: path.resolve("project") } },
+      messages: [{ id: "msg_user", type: "user", text: "not verified human authorization" }],
+    }));
+    const result = await cassExportRecordSnapshot(file, "/nonexistent/cass");
+    expect(result.records).toBeNull();
+    expect(result.malformedLines).toBeGreaterThan(0);
   });
 });

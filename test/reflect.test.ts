@@ -119,6 +119,25 @@ describe("reflectOnSession", () => {
     expect(evidence).toContain("they are not contiguous");
   });
 
+  test("opt-in reflector source budget preserves bounded middle tool evidence without relaxing redaction", async () => {
+    const source = ["HEAD", "ordinary tool output\n".repeat(1500), "MIDDLE_TOOL_ID_xyz",
+      "ordinary tool output\n".repeat(1500), "api_key=" + "a".repeat(24), "TAIL"].join("\n");
+    for (const [budget, diaryBudget, expectMiddle] of [[20_000, 100_000, false], [100_000, 100_000, true], [100_000, 20_000, false]] as const) {
+      let prompt = "";
+      await withLlmShim({ reflector: (input: string) => { prompt = input; return { deltas: [] }; } }, async io => {
+        const result = await reflectOnSession(createTestDiary(), createTestPlaybook(), {
+          ...config, reflectorSourceMaxChars: budget, diaryMaxInputChars: diaryBudget,
+        }, io, source);
+        expect(result.failure).toBeUndefined();
+      });
+      const evidence = prompt.split("<session_evidence>\n")[1]!.split("\n</session_evidence>")[0]!;
+      expect(evidence.length).toBeLessThanOrEqual(Math.min(budget, diaryBudget));
+      expect(evidence.includes("MIDDLE_TOOL_ID_xyz")).toBe(expectMiddle);
+      expect(evidence).toContain("[API_KEY]");
+      expect(prompt).not.toContain("a".repeat(24));
+    }
+  });
+
   test("source redaction runs before truncation can split a multiline credential", async () => {
     const privateMaterial = "sensitive-fixture-material\n".repeat(2000);
     const source = `**user**: Diagnose the encrypted deployment key.\n-----BEGIN PRIVATE KEY-----\n${privateMaterial}-----END PRIVATE KEY-----\n**assistant**: The key was replaced and the deployment succeeded.`;

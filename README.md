@@ -2001,6 +2001,7 @@ priced API usage and remain outside this monetary accounting.
 
 | Option | Default | Description |
 |--------|---------|-------------|
+| `reflectorSourceMaxChars` | `20000` | Maximum escaped, redacted original-source characters per reflector pass (10,000 to 200,000), further bounded by `diaryMaxInputChars`. Raise only when the model context budget permits. |
 | `diaryMaxInputChars` | `50000` | How much of a session's transcript the diary step reads (10,000 to 2,000,000). A longer transcript keeps its first 60% and last 40% of this budget. Raise it if your reflection model has a large context window; the cost of each diary call grows with it. |
 | `diaryMiddleScanChars` | `8000` | Extra room (0 to 200,000; 0 turns it off) for lines from the cut middle of a long transcript that report errors or corrections: tool errors, failed tests, "actually", "no, ...", "wrong", reverts, and the user turn that follows an error. They are found by a plain text scan, not an LLM call, and are passed to the diary step as marked excerpts. |
 | `maxReflectorIterations` | `3` | Reflector passes per session diary |

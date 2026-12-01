@@ -694,12 +694,12 @@ export async function orchestrateReflection(
       try {
         let content = "";
         let sliceNote = "";
-        const { records, malformedLines } = await cassExportRecordSnapshot(
+        const { records, malformedLines, openCodeSource } = await cassExportRecordSnapshot(
           sessionPath, config.cassPath, undefined, config.cassExportTimeoutSeconds,
         );
         const fileMetadata = readSessionMetadata(sessionPath);
         const fileWorkspace = fileMetadata.workspace;
-        const exportedWorkspace = records ? extractSessionWorkspace(records) : undefined;
+        const exportedWorkspace = openCodeSource?.workspace ?? (records ? extractSessionWorkspace(records) : undefined);
         const sessionWorkspace = fileWorkspace ?? exportedWorkspace ?? discovered?.workspace;
         // Discovery can be stale. Check again before refreshing an old
         // watermark, sending a diary to a provider, or attributing feedback.
@@ -783,7 +783,7 @@ export async function orchestrateReflection(
         // render the original records with this project's additional privacy
         // patterns as well as the run's protections.
         const rendered = records
-          ? formatSessionRecords(incremental ? records.slice(watermark) : records, sessionConfig, { includeToolEvidence: true })
+          ? formatSessionRecords(incremental ? records.slice(watermark) : records, sessionConfig, { includeToolEvidence: true, openCodeSource })
           : "";
         // Older exporters and Markdown sessions may only have a text view.
         if (!rendered && !incremental) {
@@ -800,7 +800,7 @@ export async function orchestrateReflection(
         // Keep attribution on conversational records, including abstention
         // when a continuation contains only tool evidence.
         let gradingSource = records
-          ? formatSessionRecords(incremental ? records.slice(watermark) : records, sessionConfig)
+          ? formatSessionRecords(incremental ? records.slice(watermark) : records, sessionConfig, { openCodeSource })
           : content;
         let gradingStartRecord = incremental ? (watermark ?? 0) : 0;
         if (forceFull && previouslyGraded) {
@@ -812,9 +812,16 @@ export async function orchestrateReflection(
             (watermark === 0 || prior?.lastRecordHash === undefined ||
               hashRecord(records[watermark - 1]) === prior.lastRecordHash)) {
             gradingStartRecord = watermark;
-            gradingSource = formatSessionRecords(records.slice(watermark), sessionConfig);
+            gradingSource = formatSessionRecords(records.slice(watermark), sessionConfig, { openCodeSource });
           }
         }
+
+        // Explicit original OpenCode exports are retrospective ingestion.
+        // Their session metadata does not attest that a rule existed, was
+        // delivered and was applied independently at the time of the work.
+        // Learn candidate rules, but abstain from automatic grading of the
+        // imported history (reflector votes, inline votes and auto-outcomes).
+        if (openCodeSource) gradingSource = "";
 
         // #76: a transcript carrying cm's private payload marker is a recording
         // of one of cm's OWN `claude -p` / codex / gemini calls, not a work

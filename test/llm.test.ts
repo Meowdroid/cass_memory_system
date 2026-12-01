@@ -1365,7 +1365,11 @@ console.log(${failFirst} && first ? "invalid JSON" : '{"value":"ok"}');
         const result = await cliGenerateObject(schema, "reflection prompt", cli.tool, 10_000, "", model);
         expect(result.object).toEqual({ value: "ok" });
         const calls = await cli.calls();
-        const expectedFlags = name.startsWith("claude") ? ["-p", "--strict-mcp-config"] : [];
+        const expectedFlags = name.startsWith("claude")
+          ? ["-p", "--strict-mcp-config"]
+          : name.startsWith("codex")
+            ? ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "--ephemeral", "--ignore-user-config"]
+            : [];
         expect(calls).toHaveLength(1);
         expect(calls[0].argv).toEqual([...expectedFlags, "--model", model]);
         expect(calls[0].prompt).toContain("reflection prompt");

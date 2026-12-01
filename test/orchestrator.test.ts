@@ -567,6 +567,57 @@ describe("orchestrateReflection (unit)", () => {
     });
   });
 
+  test("native OpenCode historical import learns without retrospective confidence", async () => {
+    await withIsolatedHome(async env => {
+      const rule = createBullet({ id: "b-retro123", content: "Verify process identity before accepting a PID.", helpfulCount: 0, harmfulCount: 0, feedbackEvents: [] });
+      writeFileSync(env.playbookPath, yaml.stringify(createTestPlaybook([rule])));
+      const sessionPath = path.join(env.home, "sessions", "native-history.json");
+      const messages = [
+        { id: "msg_user", type: "user", text: "Inspect worker process identity and fix its stale receipt." },
+        { id: "msg_agent", type: "assistant", content: [
+          { type: "tool", id: "call_test", name: "shell", state: { status: "completed", input: { command: "check-receipt" }, content: [{ type: "text", text: "The PID belongs to a different process." }] } },
+          { type: "text", text: "The stale receipt was rejected. // [cass: helpful b-retro123] - test passed" },
+        ] },
+        { id: "msg_idle", type: "idle", outcome: "succeeded" },
+      ];
+      mkdirSync(path.dirname(sessionPath), { recursive: true });
+      writeFileSync(sessionPath, JSON.stringify({ info: { id: "ses_historical", parentID: "ses_parent", location: { directory: env.home } }, messages }));
+      const config = createTestConfig({
+        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: "/__missing__/cass",
+        validationEnabled: false, semanticSearchEnabled: false, maxReflectorIterations: 1,
+      });
+      writeFileSync(env.configPath, JSON.stringify(config));
+      const learned = "Reject a persisted worker receipt when the current operating-system process identity differs.";
+      let calls = 0;
+      await withEnv({ CASS_MEMORY_LLM: "none" }, async () => {
+        await withLlmShim({ reflector: (prompt: string) => {
+          calls++;
+          expect(prompt).toContain("call_test");
+          expect(prompt).toContain("The PID belongs to a different process.");
+          return { deltas: [
+            { type: "helpful", bulletId: rule.id },
+            { type: "harmful", bulletId: rule.id },
+            { type: "add", bullet: { content: learned, category: "testing" } },
+          ] };
+        } }, async io => {
+          const result = await orchestrateReflection(config, { session: sessionPath, io });
+          expect(result.errors).toEqual([]);
+          expect(result.sessionsProcessed).toBe(1);
+          expect(result.deltasGenerated).toBe(1);
+          expect(result.autoOutcome?.feedbackApplied ?? 0).toBe(0);
+          expect(result.autoOutcome?.inlineFeedbackDeltas ?? 0).toBe(0);
+          const saved = readPlaybook(env.playbookPath).bullets as PlaybookBullet[];
+          expect(saved.find(b => b.id === rule.id)?.helpfulCount).toBe(0);
+          expect(saved.find(b => b.id === rule.id)?.harmfulCount).toBe(0);
+          expect(saved.find(b => b.id === rule.id)?.feedbackEvents).toEqual([]);
+          expect(saved.find(b => b.content === learned)?.sourceSessions).toEqual([sessionPath]);
+          expect((await orchestrateReflection(config, { session: sessionPath, io })).sessionsProcessed).toBe(0);
+          expect(calls).toBe(1);
+        });
+      });
+    });
+  });
+
   test("processes a single session and persists add delta to global playbook", async () => {
     await withIsolatedHome(async (env) => {
       writeFileSync(env.playbookPath, yaml.stringify(createTestPlaybook([])), "utf-8");

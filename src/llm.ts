@@ -272,9 +272,23 @@ const CLI_TOOL_CONFIGS: Record<string, { flags: string[] }> = {
   // + hooks. On MCP-heavy machines that startup cost added many seconds per call
   // and intermittently pushed a single call over the timeout → 0 deltas (#54).
   claude: { flags: ["-p", "--strict-mcp-config"] },
-  codex: { flags: [] }, // codex (reads from stdin)
+  // Codex's interactive TUI requires a terminal. cm's dedicated transcript
+  // cwd is not necessarily a repository. Use its noninteractive, read-only
+  // ephemeral route and do not boot user-configured MCP servers or hooks.
+  // Authentication still comes from the existing Codex home.
+  codex: { flags: ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "--ephemeral", "--ignore-user-config"] },
   gemini: { flags: [] }, // gemini (reads from stdin)
 };
+
+/** Construct the direct argv; never evaluate model names as shell syntax. */
+export function buildCliInvocation(cmd: string, model?: string): string[] {
+  const toolName = path.basename(cmd).replace(/\.(exe|cmd|bat)$/i, "").toLowerCase();
+  const toolConfig = CLI_TOOL_CONFIGS[toolName] ?? { flags: [] };
+  const args = [cmd, ...toolConfig.flags];
+  const selectedModel = model?.trim();
+  if (selectedModel && selectedModel !== "default") args.push("--model", selectedModel);
+  return args;
+}
 
 /** Auto-detection order: prefer tools most likely to support JSON output via stdin. */
 const CLI_AUTO_DETECT_ORDER = ["claude", "codex", "gemini"];
@@ -621,15 +635,7 @@ export async function cliGenerateObject<T>(
   // hitting OS argument length limits on long reflection prompts.
   // Recognize known tools even when cliCommand names an absolute path or a
   // Windows launcher, so Claude retains print mode and MCP isolation (#102).
-  const toolName = path.basename(cmd).replace(/\.(exe|cmd|bat)$/i, "").toLowerCase();
-  const toolConfig = CLI_TOOL_CONFIGS[toolName] ?? { flags: [] };
-  const spawnArgs = [cmd, ...toolConfig.flags];
-  const selectedModel = model?.trim();
-  if (selectedModel && selectedModel !== "default") {
-    // All supported tools accept --model. Custom wrappers must forward it.
-    // Keep the value as one argv entry; never interpret it as shell syntax.
-    spawnArgs.push("--model", selectedModel);
-  }
+  const spawnArgs = buildCliInvocation(cmd, model);
 
   // Per-call subprocess timeout. A full reflector generation (up to 20 detailed
   // deltas) on the CLI path can exceed the old hardcoded 120s and get killed on
@@ -1670,7 +1676,7 @@ function reflectorSessionEvidence(sessionContent: string | undefined, config: Co
   // those bytes inside this evidence section, and count the escaped form
   // against the budget because that is what the provider actually receives.
   const quoted = sanitized.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const maxChars = Math.min(config.diaryMaxInputChars ?? 50_000, REFLECTOR_SOURCE_CHARS);
+  const maxChars = Math.min(config.diaryMaxInputChars ?? 50_000, config.reflectorSourceMaxChars ?? REFLECTOR_SOURCE_CHARS);
   if (quoted.length <= maxChars) return quoted;
 
   // buildDiaryInput's middle excerpts and markers are additive. Reserve

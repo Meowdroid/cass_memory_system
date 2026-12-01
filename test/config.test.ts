@@ -1634,17 +1634,19 @@ describe("diary input window config (#88)", () => {
   test("defaults keep the 50k head/tail window and an 8k middle scan", () => {
     expect(DEFAULT_CONFIG.diaryMaxInputChars).toBe(50_000);
     expect(DEFAULT_CONFIG.diaryMiddleScanChars).toBe(8_000);
+    expect(DEFAULT_CONFIG.reflectorSourceMaxChars).toBe(20_000);
   });
 
   test("a global config file sets both keys", async () => {
     await withTempCassHome(async (env) => {
       await writeFile(
         env.configPath,
-        JSON.stringify({ diaryMaxInputChars: 200_000, diaryMiddleScanChars: 0 }),
+        JSON.stringify({ diaryMaxInputChars: 200_000, diaryMiddleScanChars: 0, reflectorSourceMaxChars: 100_000 }),
       );
       const config = await loadConfig();
       expect(config.diaryMaxInputChars).toBe(200_000);
       expect(config.diaryMiddleScanChars).toBe(0);
+      expect(config.reflectorSourceMaxChars).toBe(100_000);
     });
   });
 
@@ -1658,6 +1660,9 @@ describe("diary input window config (#88)", () => {
     await expect(loadConfig({ diaryMaxInputChars: 60_000.5 })).rejects.toThrow(
       /Configuration validation failed/,
     );
+    for (const reflectorSourceMaxChars of [9999, 200001, 20000.5]) {
+      await expect(loadConfig({ reflectorSourceMaxChars })).rejects.toThrow(/Configuration validation failed/);
+    }
     await expect(loadConfig({ diaryMiddleScanChars: -1 })).rejects.toThrow(
       /Configuration validation failed/,
     );
