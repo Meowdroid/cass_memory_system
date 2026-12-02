@@ -1004,6 +1004,7 @@ export const ProcessedEntrySchema = z.object({
   // Original OpenCode exports require exact provenance and full accepted
   // prefix identity, not a normalized last-record content hash.
   nativePrefixSha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  nativeSessionIdSha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   // Growth signals observed when the entry was written: cass timeline's
   // message_count / ended_at and the session file size.
   messageCount: z.number().nonnegative().optional(),

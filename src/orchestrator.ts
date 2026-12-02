@@ -184,11 +184,20 @@ function nativePrefixHash(source: OpenCodeV2Source, records: unknown[], count = 
   return hash.digest("hex");
 }
 
-function watermarkFor(records: unknown[], source?: OpenCodeV2Source): Pick<ProcessedEntry, "recordCount" | "lastRecordHash" | "nativePrefixSha256"> {
+function nativeSessionIdHash(source: OpenCodeV2Source): string {
+  // Native session IDs survive filename changes; metadata edits must not
+  // turn the same session into independent evidence in this scoped ledger.
+  return createHash("sha256").update("opencode-native-session-v1\n" + source.sessionID).digest("hex");
+}
+
+function watermarkFor(records: unknown[], source?: OpenCodeV2Source): Pick<ProcessedEntry, "recordCount" | "lastRecordHash" | "nativePrefixSha256" | "nativeSessionIdSha256"> {
   return {
     recordCount: records.length,
     ...(records.length ? { lastRecordHash: hashRecord(records[records.length - 1]) } : {}),
-    ...(source ? { nativePrefixSha256: nativePrefixHash(source, records) } : {}),
+    ...(source ? {
+      nativePrefixSha256: nativePrefixHash(source, records),
+      nativeSessionIdSha256: nativeSessionIdHash(source),
+    } : {}),
   };
 }
 
@@ -742,6 +751,42 @@ export async function orchestrateReflection(
           // progress with a legacy marker that hides later continuations.
           // Genuinely text-only archives can still use their ordinary export.
           throw new Error(`Failed to export session records: ${sessionPath}; structured evidence is required before advancing reflection progress`);
+        }
+        if (openCodeSource && records) {
+          const nativeSource = openCodeSource;
+          const nativeRecords = records;
+          const nativeId = nativeSessionIdHash(nativeSource);
+          const prefixHashes = new Map<number, string>();
+          const alreadyAdmitted = (entry: ProcessedEntry): boolean => {
+            if (normalizeWorkspacePath(entry.sessionPath) === sessionPath ||
+                entry.recordCount === undefined || !entry.nativePrefixSha256) return false;
+            if (entry.nativeSessionIdSha256) return entry.nativeSessionIdSha256 === nativeId;
+            // Older native ledgers contain the full accepted prefix, but not
+            // the source ID alone. Recognize equivalent copies and
+            // continuations without modifying historical ledger entries.
+            if (entry.recordCount > nativeRecords.length) return false;
+            let digest = prefixHashes.get(entry.recordCount);
+            if (!digest) {
+              digest = nativePrefixHash(nativeSource, nativeRecords, entry.recordCount);
+              prefixHashes.set(entry.recordCount, digest);
+            }
+            return digest === entry.nativePrefixSha256;
+          };
+          let duplicate: ProcessedEntry | undefined;
+          for (const recordedPath of processedLog.getSessionPaths()) {
+            const entry = processedLog.get(recordedPath);
+            if (entry && alreadyAdmitted(entry)) { duplicate = entry; break; }
+          }
+          duplicate ??= pendingProcessedEntries.find(alreadyAdmitted);
+          if (duplicate) {
+            // Reject before any model request or alias retry watermark. Resume
+            // through the admitted address; force is not a duplicate override.
+            const reason = "Native OpenCode session already admitted at another address; use the original recorded path";
+            errors.push(sessionPath + ": " + reason);
+            options.onProgress?.({ phase: "session_skip", index: i + 1,
+              totalSessions: unprocessed.length, sessionPath, reason });
+            continue;
+          }
         }
         // Do not let a missing native envelope downgrade a previously
         // accepted native source to a flattened export or another provider.

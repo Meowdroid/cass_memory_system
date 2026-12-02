@@ -632,6 +632,69 @@ describe("orchestrateReflection (unit)", () => {
     });
   });
 
+  test.each(["exact copy", "continuation copy", "rewritten copy", "truncated copy", "legacy exact copy", "legacy continuation copy", "forced copy"] as const)(
+    "native OpenCode identity admission rejects %s", async (kind) => {
+    await withIsolatedHome(async env => {
+      writeFileSync(env.playbookPath, yaml.stringify(createTestPlaybook([])));
+      const source = path.join(env.home, "sessions", "source.json");
+      const alias = path.join(env.home, "sessions", "copy.json");
+      mkdirSync(path.dirname(source), { recursive: true });
+      const info = { id: "ses_identity", projectID: "project_fixture", location: { directory: env.home } };
+      const records = [
+        { id: "msg_u", type: "user", text: "Investigate the parser using real regression outcomes and identify the cause." },
+        { id: "msg_a", type: "assistant", content: [{ type: "text", text: "The parser failure was reproduced and verified." }] },
+        { id: "msg_idle", type: "idle", outcome: "succeeded" },
+      ];
+      const continuation = { id: "msg_new", type: "user", text: "Verify the correction on a later independent continuation." };
+      writeFileSync(source, JSON.stringify({ info, messages: records }));
+      const cfg = createTestConfig({
+        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: "/__missing__/cass",
+        validationEnabled: false, semanticSearchEnabled: false, maxReflectorIterations: 1,
+      });
+      writeFileSync(env.configPath, JSON.stringify(cfg));
+      let calls = 0;
+      await withEnv({ CASS_MEMORY_LLM: "none" }, async () => {
+        await withLlmShim({ reflector: () => { calls++; return { deltas: [] }; } }, async io => {
+          const first = await orchestrateReflection(cfg, { session: source, workspace: env.home, io });
+          expect(first.errors).toEqual([]);
+          expect(first.sessionsProcessed).toBe(1);
+          const logPath = expandPath(getProcessedLogPath(env.home));
+          const load = async () => { const log = new ProcessedLog(logPath); await log.load(); return log; };
+          const prior = (await load()).get(source)!;
+          if (kind.startsWith("legacy")) {
+            const legacy = { ...prior } as typeof prior & { nativeSessionIdSha256?: string };
+            delete legacy.nativeSessionIdSha256;
+            await new ProcessedLog(logPath).append(legacy);
+          }
+          const copy = structuredClone(records);
+          if (kind === "rewritten copy") copy[0]!.text = "Rewritten history.";
+          if (kind.includes("continuation")) copy.push(continuation);
+          if (kind === "truncated copy") copy.splice(1);
+          writeFileSync(alias, JSON.stringify({ info, messages: copy }));
+          const before = readFileSync(env.playbookPath, "utf8");
+          const rejected = await orchestrateReflection(cfg, { session: alias, workspace: env.home, force: kind === "forced copy", io });
+          expect(rejected.errors.join(" ")).toContain("Native OpenCode session already admitted");
+          expect(rejected.sessionsProcessed).toBe(0);
+          expect(calls).toBe(1);
+          expect(readFileSync(env.playbookPath, "utf8")).toBe(before);
+          expect((await load()).get(alias)).toBeUndefined();
+          expect((await load()).get(source)?.recordCount).toBe(records.length);
+          writeFileSync(source, JSON.stringify({ info, messages: [...records, continuation] }));
+          const resumed = await orchestrateReflection(cfg, { session: source, workspace: env.home, io });
+          expect(resumed.errors).toEqual([]);
+          expect(resumed.sessionsProcessed).toBe(1);
+          expect(calls).toBe(2);
+          // A genuinely different native session remains eligible.
+          writeFileSync(alias, JSON.stringify({ info: { ...info, id: "ses_distinct" }, messages: records }));
+          const distinct = await orchestrateReflection(cfg, { session: alias, workspace: env.home, io });
+          expect(distinct.errors).toEqual([]);
+          expect(distinct.sessionsProcessed).toBe(1);
+          expect(calls).toBe(3);
+        });
+      });
+    });
+  });
+
   test("native OpenCode historical import learns without retrospective confidence", async () => {
     await withIsolatedHome(async env => {
       const rule = createBullet({ id: "b-retro123", content: "Verify process identity before accepting a PID.", helpfulCount: 0, harmfulCount: 0, feedbackEvents: [] });
