@@ -993,6 +993,9 @@ function pickIncrementalFields(raw: Record<string, unknown>): Partial<ProcessedE
   const str = (v: unknown): v is string => typeof v === "string" && v.length > 0;
   if (nonNegInt(raw.recordCount)) out.recordCount = raw.recordCount;
   if (str(raw.lastRecordHash)) out.lastRecordHash = raw.lastRecordHash;
+  if (str(raw.nativePrefixSha256) && /^[0-9a-f]{64}$/.test(raw.nativePrefixSha256)) {
+    out.nativePrefixSha256 = raw.nativePrefixSha256;
+  }
   if (nonNeg(raw.messageCount)) out.messageCount = raw.messageCount;
   if (str(raw.endedAt)) out.endedAt = raw.endedAt;
   if (nonNeg(raw.sizeBytes)) out.sizeBytes = raw.sizeBytes;

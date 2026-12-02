@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
   cassExport,
   cassExportRecordSnapshot,
   type DiscoveredSession,
+  type OpenCodeV2Source,
   extractSessionWorkspace,
   findUnprocessedSessions,
   formatSessionRecords,
@@ -170,10 +172,24 @@ function hashRecord(record: unknown): string {
   return hashContent(serialized);
 }
 
-function watermarkFor(records: unknown[]): Pick<ProcessedEntry, "recordCount" | "lastRecordHash"> {
-  return records.length > 0
-    ? { recordCount: records.length, lastRecordHash: hashRecord(records[records.length - 1]) }
-    : { recordCount: 0 };
+// A native continuation may edit an earlier record while retaining the same
+// boundary record. Hash every accepted record and source identity exactly.
+// JSON serialization retains case/whitespace in strings and array ordering;
+// newline delimiters are unambiguous because JSON.stringify escapes newlines.
+function nativePrefixHash(source: OpenCodeV2Source, records: unknown[], count = records.length): string {
+  const hash = createHash("sha256");
+  hash.update("opencode-native-prefix-v1\n");
+  hash.update(JSON.stringify(source) + "\n");
+  for (let i = 0; i < count; i++) hash.update(JSON.stringify(records[i]) + "\n");
+  return hash.digest("hex");
+}
+
+function watermarkFor(records: unknown[], source?: OpenCodeV2Source): Pick<ProcessedEntry, "recordCount" | "lastRecordHash" | "nativePrefixSha256"> {
+  return {
+    recordCount: records.length,
+    ...(records.length ? { lastRecordHash: hashRecord(records[records.length - 1]) } : {}),
+    ...(source ? { nativePrefixSha256: nativePrefixHash(source, records) } : {}),
+  };
 }
 
 /** Repo playbook that project rules for `projectRoot` go to in "repo" mode, if the repo opted in. */
@@ -727,11 +743,25 @@ export async function orchestrateReflection(
           // Genuinely text-only archives can still use their ordinary export.
           throw new Error(`Failed to export session records: ${sessionPath}; structured evidence is required before advancing reflection progress`);
         }
+        // Do not let a missing native envelope downgrade a previously
+        // accepted native source to a flattened export or another provider.
+        if (prior?.nativePrefixSha256 && !openCodeSource) {
+          throw new Error("Native OpenCode prefix provenance is missing; restore the original native export");
+        }
         if (incremental) {
           if (records === null) {
             throw new Error(`Failed to export session: ${sessionPath}`);
           }
           const total = records.length;
+          if (openCodeSource) {
+            if (!prior?.nativePrefixSha256) {
+              throw new Error("Native OpenCode prefix cannot be verified from a legacy watermark; reconcile the original source explicitly");
+            }
+            if (total < watermark ||
+                nativePrefixHash(openCodeSource, records, watermark) !== prior.nativePrefixSha256) {
+              throw new Error("Native OpenCode prefix changed; restore the accepted original prefix before continuing");
+            }
+          }
           const rewritten =
             total < watermark ||
             (watermark > 0 &&
@@ -757,7 +787,7 @@ export async function orchestrateReflection(
                 ...(prior?.diaryId ? { diaryId: prior.diaryId } : {}),
                 deltasGenerated: prior?.deltasGenerated ?? 0,
                 pendingOutcomes: prior?.pendingOutcomes,
-                ...watermarkFor(records),
+                ...watermarkFor(records, openCodeSource),
                 ...growthSignals,
               });
             }
@@ -765,7 +795,7 @@ export async function orchestrateReflection(
           }
           sliceNote = `[Continuation of a session reflected earlier: records ${watermark + 1}-${total} only. Earlier turns were already reflected.]\n\n`;
         }
-        const watermarkFields = records ? watermarkFor(records) : {};
+        const watermarkFields = records ? watermarkFor(records, openCodeSource) : {};
 
         // Discovery/transcript provenance wins over a requested filter. An
         // explicit session with no metadata may use the caller's workspace;

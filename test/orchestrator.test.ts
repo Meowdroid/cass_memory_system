@@ -567,6 +567,71 @@ describe("orchestrateReflection (unit)", () => {
     });
   });
 
+  test.each(["early edit", "case-only edit", "metadata edit", "truncated", "legacy watermark"] as const)(
+    "native OpenCode prefix guard rejects %s and preserves accepted progress", async (kind) => {
+    await withIsolatedHome(async env => {
+      writeFileSync(env.playbookPath, yaml.stringify(createTestPlaybook([])));
+      const sessionPath = path.join(env.home, "sessions", "native-prefix.json");
+      mkdirSync(path.dirname(sessionPath), { recursive: true });
+      const info = { id: "ses_prefix", projectID: "project_original", location: { directory: env.home } };
+      const original = [
+        { id: "msg_user", type: "user", text: "Inspect the reliable parser and prove its behavior using the actual test runner." },
+        { id: "msg_agent", type: "assistant", content: [{ type: "text", text: "Verified the parser with actual integration results." }] },
+        { id: "msg_idle", type: "idle", outcome: "succeeded" },
+      ];
+      const append = { id: "msg_next", type: "user", text: "Now verify a separate continuation using the exact retained original evidence." };
+      const write = (metadata: typeof info, messages: unknown[]) =>
+        writeFileSync(sessionPath, JSON.stringify({ info: metadata, messages }));
+      write(info, original);
+      const config = createTestConfig({
+        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: "/__missing__/cass",
+        validationEnabled: false, semanticSearchEnabled: false, maxReflectorIterations: 1,
+      });
+      writeFileSync(env.configPath, JSON.stringify(config));
+      let calls = 0;
+      await withEnv({ CASS_MEMORY_LLM: "none" }, async () => {
+        await withLlmShim({ reflector: () => { calls++; return { deltas: [] }; } }, async io => {
+          const first = await orchestrateReflection(config, { session: sessionPath, io });
+          expect(first.errors).toEqual([]);
+          expect(first.sessionsProcessed).toBe(1);
+          const logPath = expandPath(getProcessedLogPath());
+          const entry = async () => { const log = new ProcessedLog(logPath); await log.load(); return log.get(sessionPath)!; };
+          const firstEntry = await entry();
+          const acceptedHash = (firstEntry as typeof firstEntry & { nativePrefixSha256?: string }).nativePrefixSha256;
+          if (kind === "legacy watermark") {
+            // An older installation never saved the full prefix; do not silently certify it.
+            await new ProcessedLog(logPath).append({ ...firstEntry, ...({ nativePrefixSha256: undefined } as Record<string, unknown>) });
+            expect((await entry() as { nativePrefixSha256?: string }).nativePrefixSha256).toBeUndefined();
+          }
+          const changed = structuredClone(original);
+          if (kind === "early edit") changed[0]!.text = "A different earlier task, invisible to a last-record hash.";
+          if (kind === "case-only edit") changed[0]!.text = original[0]!.text!.toUpperCase();
+          const nextInfo = kind === "metadata edit" ? { ...info, projectID: "project_changed" } : info;
+          write(nextInfo, kind === "truncated" ? changed.slice(0, 1) : [...changed, append]);
+          const before = readFileSync(env.playbookPath, "utf8");
+          const rejected = await orchestrateReflection(config, { session: sessionPath, io });
+          expect(rejected.errors.join(" ")).toContain("Native OpenCode prefix");
+          expect(rejected.sessionsProcessed).toBe(0);
+          expect(calls).toBe(1);
+          expect(readFileSync(env.playbookPath, "utf8")).toBe(before);
+          const retained = await entry();
+          expect(retained.recordCount).toBe(original.length);
+          expect((retained as typeof retained & { nativePrefixSha256?: string }).nativePrefixSha256).toBe(kind === "legacy watermark" ? undefined : acceptedHash);
+          if (kind !== "legacy watermark") {
+            write(info, [...original, append]);
+            const repaired = await orchestrateReflection(config, { session: sessionPath, io });
+            expect(repaired.errors).toEqual([]);
+            expect(repaired.sessionsProcessed).toBe(1);
+            expect((await entry()).recordCount).toBe(original.length + 1);
+            expect((await entry() as { nativePrefixSha256?: string }).nativePrefixSha256).toMatch(/^[0-9a-f]{64}$/);
+            expect((await orchestrateReflection(config, { session: sessionPath, io })).sessionsProcessed).toBe(0);
+            expect(calls).toBe(2);
+          }
+        });
+      });
+    });
+  });
+
   test("native OpenCode historical import learns without retrospective confidence", async () => {
     await withIsolatedHome(async env => {
       const rule = createBullet({ id: "b-retro123", content: "Verify process identity before accepting a PID.", helpfulCount: 0, harmfulCount: 0, feedbackEvents: [] });
