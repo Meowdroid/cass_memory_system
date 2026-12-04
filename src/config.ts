@@ -608,6 +608,61 @@ export async function loadConfig(
   return result.data;
 }
 
+/**
+ * Native reflection must not write through a copied global config whose
+ * absolute paths still point to another bank. A CASS_MEMORY_HOME override
+ * designates the permitted durable storage root for this reflect invocation.
+ * This validation runs before model inference, watermarking or commit.
+ */
+export async function assertIsolatedReflectStorage(config: Config): Promise<void> {
+  const selectedHome = process.env.CASS_MEMORY_HOME;
+  if (!selectedHome?.trim()) return;
+
+  const root = await fs.realpath(path.resolve(expandPath(selectedHome)));
+  const normalize = (value: string): string =>
+    process.platform === "win32" ? value.toLowerCase() : value;
+
+  const guard = async (field: string, selected: string): Promise<string> => {
+    if (typeof selected !== "string" || !selected.trim()) {
+      throw new Error(`Native reflect ${field} is missing under CASS_MEMORY_HOME`);
+    }
+    const file = path.resolve(expandPath(selected));
+    let target: string;
+    try {
+      target = await fs.realpath(file);
+    } catch (error: any) {
+      if (error?.code !== "ENOENT") throw error;
+      target = canonicalStoragePath(file);
+    }
+    const relative = path.relative(normalize(root), normalize(target));
+    if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      throw new Error(`Native reflect ${field} points outside CASS_MEMORY_HOME; refusing to modify another bank`);
+    }
+    return target;
+  };
+
+  const activePlaybook = await guard("playbookPath", config.playbookPath);
+  await guard("diaryDir", config.diaryDir);
+
+  let persisted: string;
+  try {
+    persisted = await readBoundedFile(activePlaybook, PLAYBOOK_INPUT_LIMITS.maxBytes, { privateFile: true });
+  } catch (error: any) {
+    if (error?.code === "ENOENT") return;
+    throw error;
+  }
+  const playbook = parseYamlInput(persisted, PLAYBOOK_INPUT_LIMITS, activePlaybook) as {
+    metadata?: { reflectionCommit?: { owner?: unknown } };
+  };
+  const owner = playbook?.metadata?.reflectionCommit?.owner;
+  if (owner !== undefined && owner !== null) {
+    if (typeof owner !== "string") {
+      throw new Error("Native reflect reflectionCommit.owner is invalid under CASS_MEMORY_HOME");
+    }
+    await guard("reflectionCommit.owner", owner);
+  }
+}
+
 // --- Global config file I/O (format-aware) ---
 
 /**

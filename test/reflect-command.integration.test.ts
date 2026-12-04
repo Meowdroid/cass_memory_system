@@ -73,7 +73,7 @@ describe("reflectCommand integration (real modules, stubbed via env)", () => {
       // Verify processed log captured the session
       const logPath = getProcessedLogPath();
       const logContent = await fs.readFile(logPath, "utf-8");
-      expect(logContent).toContain(sessionPath);
+      expect(logContent).toContain(JSON.stringify(sessionPath));
       const processed = new ProcessedLog(logPath);
       await processed.load();
       expect(processed.get(sessionPath)?.recordCount).toBe(1);

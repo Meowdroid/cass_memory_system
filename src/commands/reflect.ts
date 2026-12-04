@@ -1,5 +1,5 @@
 import chalk from "chalk";
-import { bakeBudgetIntoConfig, isBudgetBakedInConfig, loadConfig } from "../config.js";
+import { assertIsolatedReflectStorage, bakeBudgetIntoConfig, isBudgetBakedInConfig, loadConfig } from "../config.js";
 import { formatCostSummary, getUsageStats } from "../cost.js";
 import { orchestrateReflection } from "../orchestrator.js";
 import { formatKv, formatRule, getOutputStyle, icon, iconPrefix, wrapText } from "../output.js";
@@ -165,6 +165,7 @@ export async function reflectCommand(
   };
 
   const config = await loadConfig({}, { cwd: workspaceCheck.value });
+  await assertIsolatedReflectStorage(config);
   const statsBefore = await getUsageStats(config);
 
   // #68: budget-default transparency. When the effective budget limits come
