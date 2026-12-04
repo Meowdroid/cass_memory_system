@@ -26,6 +26,21 @@ async function withTempDir(run: (dir: string) => Promise<void>) {
 }
 
 describe("Cost Tracking & Optimization", () => {
+  it("durably syncs a writable total and clears pending accounting", async () => {
+    await withTempDir(async (dir) => {
+      const config = createTestConfig();
+      await recordCost(config, {
+        provider: "openai", model: "gpt-4o",
+        tokensIn: 100, tokensOut: 20, context: "private test",
+      });
+      const costDir = path.join(dir, ".cass-memory", "cost");
+      expect(await fs.readdir(costDir)).not.toContain("accounting-pending.json");
+      const total = JSON.parse(await fs.readFile(path.join(costDir, "total.json"), "utf-8"));
+      expect(total.allTime).toBeGreaterThan(0);
+      expect(await checkBudget(config)).toEqual({ allowed: true });
+    });
+  });
+
   it("updates total.json correctly with daily/monthly/allTime stats", async () => {
     await withTempDir(async (dir) => {
       const config = createTestConfig();
