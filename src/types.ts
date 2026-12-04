@@ -113,6 +113,12 @@ export const PlaybookBulletSchema = z.object({
   sourceSessions: z.array(z.string()).max(PLAYBOOK_INPUT_LIMITS.maxArrayLength).default([]),
   sourceAgents: z.array(z.string()).max(PLAYBOOK_INPUT_LIMITS.maxArrayLength).default([]),
   reasoning: z.string().optional(),
+  provenanceCorrections: z.array(z.object({
+    previousReasoning: z.string(),
+    sourceSession: z.string(),
+    evidenceSha256: z.string().regex(/^[0-9a-f]{64}$/),
+    correctedAt: z.string(),
+  })).max(PLAYBOOK_INPUT_LIMITS.maxArrayLength).optional(),
   tags: z.array(z.string()).max(PLAYBOOK_INPUT_LIMITS.maxArrayLength).default([]),
   embedding: z.array(z.number()).max(PLAYBOOK_INPUT_LIMITS.maxArrayLength).optional(),
   effectiveScore: z.number().optional(),
@@ -161,6 +167,11 @@ export const ReplaceDeltaSchema = z.object({
   bulletId: z.string(),
   newContent: z.string(),
   reason: z.string().optional(),
+  provenanceCorrection: z.object({
+    newReasoning: z.string().min(1).max(2000),
+    sourceSession: z.string().min(1),
+    evidenceSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  }).optional(),
 });
 
 export const DeprecateDeltaSchema = z.object({

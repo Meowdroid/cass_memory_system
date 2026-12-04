@@ -89,6 +89,7 @@ function storedPlaybookSchema(limits: InputLimits) {
     retractedFeedbackKeys: z.array(PlaybookBulletSchema.shape.retractedFeedbackKeys.unwrap().element)
       .max(limits.maxArrayLength).optional(),
     sourceSessions: z.array(z.string()).max(limits.maxArrayLength).default([]),
+    provenanceCorrections: z.array(PlaybookBulletSchema.shape.provenanceCorrections.unwrap().element).max(limits.maxArrayLength).optional(),
     sourceAgents: z.array(z.string()).max(limits.maxArrayLength).default([]),
     tags: z.array(z.string()).max(limits.maxArrayLength).default([]),
     embedding: z.array(z.number()).max(limits.maxArrayLength).optional(),

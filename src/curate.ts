@@ -1345,6 +1345,33 @@ export function curatePlaybook(
           break;
         }
         const oldContent = bullet.content;
+        const correction = delta.provenanceCorrection;
+        if (correction) {
+          const agent = options.sourceAgentsBySession?.get(correction.sourceSession);
+          const eligible = bullet.source === "learned" && bullet.state === "draft" && bullet.maturity === "candidate"
+            && !bullet.pinned && !bullet.deprecated && !bullet.lastValidatedAt && !bullet.feedbackEvents.length
+            && !bullet.retractedFeedbackKeys?.length && !bullet.helpfulCount && !bullet.harmfulCount
+            && !feedbackTargets.has(bullet.id) && !!bullet.reasoning?.trim() && !!bullet.sourceSessions.length;
+          const independent = !!agent && !bullet.sourceSessions.includes(correction.sourceSession);
+          if (!eligible || !independent || delta.newContent !== oldContent || !correction.newReasoning.trim()
+            || correction.newReasoning.trim() === bullet.reasoning?.trim() || !/^[0-9a-f]{64}$/.test(correction.evidenceSha256)
+            || correction.newReasoning.length > 2000
+            || (bullet.provenanceCorrections?.length ?? 0) >= config.playbookLimits.maxArrayLength
+            || bullet.sourceSessions.length >= config.playbookLimits.maxArrayLength) {
+            logDecision(decisionLog, "add", "rejected", "Invalid or ineligible provenance-only correction", { bulletId: bullet.id });
+            break;
+          }
+          const timestamp = now();
+          (bullet.provenanceCorrections ??= []).push({ previousReasoning: bullet.reasoning!,
+            sourceSession: correction.sourceSession, evidenceSha256: correction.evidenceSha256, correctedAt: timestamp });
+          bullet.reasoning = correction.newReasoning.trim();
+          bullet.sourceSessions.push(correction.sourceSession);
+          if (!bullet.sourceAgents.includes(agent!)) bullet.sourceAgents.push(agent!);
+          bullet.updatedAt = timestamp;
+          applied = true;
+          logDecision(decisionLog, "add", "modified", "Draft provenance corrected without feedback credit", { bulletId: bullet.id });
+          break;
+        }
         // Feedback and validation belong to the original instruction. Reversing
         // it in place would credit the opposite advice with the same history.
         // Consider feedback later in this batch too, independent of delta order.

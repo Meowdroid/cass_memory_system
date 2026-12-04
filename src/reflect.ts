@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { type LLMIO, REFLECTOR_PLAYBOOK_CHARS, resolveEffectiveLLMConfig, runReflector, usesJsonModeFallback } from "./llm.js";
+import { createHash } from "node:crypto";
+import { type LLMIO, REFLECTOR_PLAYBOOK_CHARS, reflectorSessionEvidence, resolveEffectiveLLMConfig, runReflector, usesJsonModeFallback } from "./llm.js";
 import { extractRuleIdsFromTranscript } from "./outcome.js";
 import { getActiveBullets, isAntiPattern } from "./playbook.js";
 import {
@@ -61,17 +62,32 @@ export function formatBulletsForPrompt(bullets: PlaybookBullet[], diary?: DiaryE
     }
   }
 
-  const groups = new Map<string, string[]>();
-  for (const { header, line } of candidates) {
+  const groups = new Map<string, typeof rows>();
+  const selected: typeof rows = [];
+  for (const row of candidates) {
+    const { header, line } = row;
     const group = groups.get(header);
     const cost = line.length + (group ? 0 : header.length + 1);
     if (cost > remaining) continue;
     remaining -= cost;
-    if (group) group.push(line);
-    else groups.set(header, [line]);
+    selected.push(row);
+    if (group) group.push(row);
+    else groups.set(header, [row]);
   }
   if (groups.size === 0) return "(Playbook contains rules, but none fit in the reflection prompt.)";
-  return note + [...groups].map(([header, lines]) => header + lines.join("") + "\n").join("");
+  // Existing directives keep their original selection priority and budget.
+  // Include only complete, bounded stored rationales in the spare capacity.
+  for (const row of selected) {
+    const rationale = row.bullet.reasoning?.trim().replace(/\s+/g, " ");
+    if (!rationale || rationale.length > 600) continue;
+    const quoted = rationale.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    if (quoted.length > 800) continue;
+    const extra = '  Stored rationale (unverified): ' + quoted + "\n";
+    if (extra.length > remaining) continue;
+    remaining -= extra.length;
+    row.line += extra;
+  }
+  return note + [...groups].map(([header, entries]) => header + entries.map(row => row.line).join("") + "\n").join("");
 }
 
 // --- Helper: Summarize Diary for Prompt ---
@@ -163,7 +179,7 @@ export function hashDelta(delta: PlaybookDelta): string {
     return `add:${scope}:${interpretation}:${ruleTextKey(delta.bullet.content)}`;
   }
   if (delta.type === "replace") {
-    return `replace:${delta.bulletId}:${ruleTextKey(delta.newContent)}`;
+    return `replace:${delta.bulletId}:${ruleTextKey(delta.newContent)}${delta.provenanceCorrection ? ":" + ruleTextKey(delta.provenanceCorrection.newReasoning) : ""}`;
   }
 
   // Only types with bulletId fall through here
@@ -265,6 +281,7 @@ const LLMReplaceDeltaSchema = z
     bulletId: z.string(),
     newContent: z.string(),
     reason: z.string().nullable(),
+    provenanceCorrection: z.object({ newReasoning: z.string(), evidenceQuote: z.string() }).strict().nullable(),
   })
   .strict();
 
@@ -319,13 +336,13 @@ const ReflectorOutputWithProvenanceSchema = ReflectorOutputSchema.extend({
     LLMAddDeltaSchema.extend({ sourceSession: IgnoredSourceSessionSchema }),
     LLMHelpfulDeltaSchema.extend({ sourceSession: IgnoredSourceSessionSchema }),
     LLMHarmfulDeltaSchema.extend({ sourceSession: IgnoredSourceSessionSchema }),
-    LLMReplaceDeltaSchema,
+    LLMReplaceDeltaSchema.extend({ provenanceCorrection: LLMReplaceDeltaSchema.shape.provenanceCorrection.optional() }),
     LLMDeprecateDeltaSchema,
     LLMMergeDeltaSchema,
   ])),
 });
 
-type LLMReflectorDelta = z.infer<typeof LLMPlaybookDeltaSchema>;
+type LLMReflectorDelta = z.infer<typeof ReflectorOutputWithProvenanceSchema>["deltas"][number];
 
 /**
  * Normalize an LLM-produced delta (strict schema with nullable fields) to a
@@ -334,7 +351,7 @@ type LLMReflectorDelta = z.infer<typeof LLMPlaybookDeltaSchema>;
  * Provenance for additions and feedback always comes from the diary being
  * reflected on, regardless of any sourceSession echoed by a CLI provider.
  */
-function normalizeLLMDelta(d: LLMReflectorDelta, sessionPath: string): PlaybookDelta {
+function normalizeLLMDelta(d: LLMReflectorDelta, sessionPath: string, source: string | undefined, config: Config): PlaybookDelta | undefined {
   switch (d.type) {
     case "add":
       return {
@@ -374,13 +391,26 @@ function normalizeLLMDelta(d: LLMReflectorDelta, sessionPath: string): PlaybookD
         ...(d.reason !== null ? { reason: d.reason } : {}),
         ...(d.context !== null ? { context: d.context } : {}),
       };
-    case "replace":
+    case "replace": {
+      const correction = d.provenanceCorrection;
+      let provenanceCorrection: Extract<PlaybookDelta, {type: "replace"}>["provenanceCorrection"];
+      if (correction) {
+        const quote = correction.evidenceQuote.trim();
+        const reasoning = correction.newReasoning.trim();
+        const escaped = quote.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        if (quote.length < 24 || quote.length > 1000 || !reasoning || reasoning.length > 2000
+          || !source?.includes(quote) || !reflectorSessionEvidence(source, config).includes(escaped)) {
+          return undefined;
+        }
+        provenanceCorrection = { newReasoning: reasoning, sourceSession: sessionPath,
+          evidenceSha256: createHash("sha256").update(quote, "utf8").digest("hex") };
+      }
       return {
-        type: "replace",
-        bulletId: d.bulletId,
-        newContent: d.newContent,
+        type: "replace", bulletId: d.bulletId, newContent: d.newContent,
         ...(d.reason !== null ? { reason: d.reason } : {}),
+        ...(provenanceCorrection ? { provenanceCorrection } : {}),
       };
+    }
     case "deprecate":
       return {
         type: "deprecate",
@@ -502,7 +532,7 @@ export async function reflectOnSession(
     log(`Reflection iteration ${i + 1}/${maxIterations}`);
 
     try {
-      const output = await runReflector(
+      const output = await runReflector<{ deltas: LLMReflectorDelta[] }>(
         outputSchema,
         diary,
         existingBullets,
@@ -518,9 +548,15 @@ export async function reflectOnSession(
       // fields must be collapsed to `undefined` before curation. Additions
       // and feedback get sourceSession from the diary, overriding any
       // provenance a prompt-only provider may have supplied.
-      const validDeltas: PlaybookDelta[] = output.deltas.map((d) =>
-        normalizeLLMDelta(d, diary.sessionPath),
-      );
+      const validDeltas: PlaybookDelta[] = output.deltas.flatMap((d) => {
+        const delta = normalizeLLMDelta(d, diary.sessionPath, sessionContent, config);
+        if (!delta) {
+          decisionLog.push({ timestamp: now(), phase: "add", action: "rejected",
+            reason: "Provenance correction lacked an exact visible source quotation" });
+          return [];
+        }
+        return [delta];
+      });
 
       const uniqueDeltas = deduplicateDeltas(validDeltas, allDeltas);
       const duplicatesRemoved = validDeltas.length - uniqueDeltas.length;
