@@ -123,7 +123,7 @@ async function updateTotalCost(totalPath: string, total: TotalCostData, amount: 
   total.lastUpdated = nowIso;
 
   await atomicWrite(totalPath, JSON.stringify(total, null, 2));
-  const file = await fs.open(totalPath, "r");
+  const file = await fs.open(totalPath, "r+");
   try {
     await file.sync();
   } finally {
