@@ -522,7 +522,7 @@ describe("reflection provider schema compatibility (#103)", () => {
           },
           { type: "helpful", bulletId: "b-helpful", context: null },
           { type: "harmful", bulletId: "b-harmful", reason: "wrong_context", context: null },
-          { type: "replace", bulletId: "b-replace", newContent: "Use the current SDK contract", reason: null },
+          { type: "replace", bulletId: "b-replace", newContent: "Use the current SDK contract", reason: null, provenanceCorrection: null },
           { type: "deprecate", bulletId: "b-deprecate", reason: "Outdated SDK contract", replacedBy: null },
           { type: "merge", bulletIds: ["b-one", "b-two"], mergedContent: "Validate provider contracts", reason: null },
         ],
