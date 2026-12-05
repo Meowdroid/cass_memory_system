@@ -148,14 +148,13 @@ const MAX_OUTCOME_FEEDBACK_TARGETS = 64;
  *    session can no longer flip dozens of rules to harmful — it abstains
  *    instead (neutral / no-op grading).
  *
- * 2. AUTO_GRADE_BLAST_RADIUS — when an *auto-graded* outcome attributes to more
- *    rules than any agent could plausibly have deliberately cited in one
- *    session, the set is the injected context, not citations. We never
- *    manufacture harm across such a set (we cannot tell which shown rule, if
- *    any, contributed). Genuine small-N citations still grade normally.
+ * 2. Any automatically harvested `rulesUsed` set consists of rules *shown*
+ *    in the transcript, not an independently verified record that a particular
+ *    directive caused the result. Even one shown rule cannot be blamed for
+ *    a failed task. Keep explicit manual feedback eligible for negative scores;
+ *    recorded auto-outcome events can be reviewed separately.
  */
 const HARM_OVERRIDE_MARGIN = 1.0;
-const AUTO_GRADE_BLAST_RADIUS = 8;
 
 export function scoreImplicitFeedback(signals: OutcomeInput): {
   type: "helpful" | "harmful";
@@ -223,11 +222,11 @@ export function scoreImplicitFeedback(signals: OutcomeInput): {
 
   // --- Harm-attribution policy (#56) ---
   //
-  // An auto-graded outcome whose rule set is the injected context (too large to
-  // be deliberate citations) must never produce harm: we cannot attribute a
-  // failure to any specific *shown* rule, so blanket-blaming them is pure noise.
-  const isBroadAutoGraded =
-    signals.autoGraded === true && (signals.rulesUsed?.length ?? 0) > AUTO_GRADE_BLAST_RADIUS;
+  // A transcript's displayed rules are not causal citations, regardless of
+  // how many were shown. A failed native task that consulted one unrelated rule
+  // must not silently add harmful feedback to that rule. Explicit manual
+  // outcomes remain eligible for deliberate negative attribution.
+  const isShownOnlyAutoGraded = signals.autoGraded === true;
 
   // Harm is only warranted when EITHER the primary outcome is an explicit
   // `failure`, OR the negative evidence dominates the positive evidence by a
@@ -236,7 +235,7 @@ export function scoreImplicitFeedback(signals: OutcomeInput): {
   // must not condemn the rules it merely displayed. The `- 1e-9` tolerance
   // keeps the margin robust against floating-point accumulation.
   const harmJustified =
-    !isBroadAutoGraded &&
+    !isShownOnlyAutoGraded &&
     (signals.outcome === "failure"
       ? harmfulFinal >= helpfulFinal
       : harmfulFinal - helpfulFinal >= HARM_OVERRIDE_MARGIN - 1e-9);
