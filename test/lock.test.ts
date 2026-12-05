@@ -372,6 +372,38 @@ describe("withLock - Owner identity fence", () => {
   });
 });
 
+// Native fail-closed admission: neither malformed PID text nor an unknown
+// owner generation is proof that a fresh lock can be reclaimed.
+describe("withLock - Abandoned Lock Source Identity", () => {
+  for (const badPid of ["999999junk", "9007199254740993"]) {
+    it("preserves a fresh unknown owner when PID is untrustworthy: " + badPid, async () => {
+      await withTempDir("lock-unknown-pid", async (tempDir) => {
+        const target = join(tempDir, "state");
+        const lock = `${target}.lock.d`;
+        await mkdir(lock);
+        await writeFile(join(lock, "owner"), "original-unknown-generation");
+        await writeFile(join(lock, "pid"), badPid);
+        await expect(withLock(target, async () => "UNSAFE", { retries: 2, delay: 5 }))
+          .rejects.toThrow(/Could not acquire lock/);
+        expect(await readFile(join(lock, "pid"), "utf8")).toBe(badPid);
+        expect(await readFile(join(lock, "owner"), "utf8")).toBe("original-unknown-generation");
+      });
+    });
+  }
+
+  it("preserves a fresh dead-PID lock when its owner generation is absent", async () => {
+    await withTempDir("lock-unknown-generation", async (tempDir) => {
+      const target = join(tempDir, "state");
+      const lock = `${target}.lock.d`;
+      await mkdir(lock);
+      await writeFile(join(lock, "pid"), "999999");
+      await expect(withLock(target, async () => "UNSAFE", { retries: 2, delay: 5 }))
+        .rejects.toThrow(/Could not acquire lock/);
+      expect(await readFile(join(lock, "pid"), "utf8")).toBe("999999");
+    });
+  });
+});
+
 // =============================================================================
 // withLock - Stale Lock Detection
 // =============================================================================
@@ -417,6 +449,7 @@ describe("withLock - Stale Lock Detection", () => {
       // (must use non-existent PID since stale check skips if PID is still running)
       await mkdir(lockPath);
       await writeFile(join(lockPath, "pid"), "999998");
+      await writeFile(join(lockPath, "owner"), "retired-owner-generation");
 
       const oldTime = Date.now() - 35_000; // 35 seconds ago
       const { utimes } = await import("node:fs/promises");
@@ -438,6 +471,7 @@ describe("withLock - Stale Lock Detection", () => {
       // (must use non-existent PID since stale check skips if PID is still running)
       await mkdir(lockPath);
       await writeFile(join(lockPath, "pid"), "999997");
+      await writeFile(join(lockPath, "owner"), "retired-owner-generation");
       const twoSecondsAgo = Date.now() - 2_000;
       const { utimes } = await import("node:fs/promises");
       await utimes(lockPath, twoSecondsAgo / 1000, twoSecondsAgo / 1000);
@@ -460,6 +494,7 @@ describe("withLock - Stale Lock Detection", () => {
       // Create a fresh lock dir with a PID that should not exist.
       await mkdir(lockPath);
       await writeFile(join(lockPath, "pid"), "999999");
+      await writeFile(join(lockPath, "owner"), "retired-owner-generation");
 
       const result = await withLock(targetPath, async () => "abandoned removed");
       expect(result).toBe("abandoned removed");

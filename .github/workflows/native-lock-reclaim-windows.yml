@@ -1,0 +1,32 @@
+name: Native CASS fail-closed abandoned lock identity
+on:
+  push:
+    branches: [experiment/native-lock-reclaim-20261205]
+    paths:
+      - '.github/workflows/native-lock-reclaim-windows.yml'
+      - 'src/lock.ts'
+      - 'test/lock.test.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - name: Install frozen dependencies
+        run: bun install --frozen-lockfile
+      - name: Native lock recovery suite
+        run: bun test test/lock.test.ts --timeout 15000
+      - name: Typecheck
+        run: bun run typecheck
