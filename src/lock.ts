@@ -158,9 +158,9 @@ function pidIsRunning(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (err: any) {
-    // EPERM means the PID exists but we don't have permission to signal it.
-    if (err?.code === "EPERM") return true;
-    return false;
+    // Only ESRCH proves absence. EPERM, EACCES and unknown platform errors
+    // mean the process may still own the lock: refuse unsafe reclamation.
+    return err?.code !== "ESRCH";
   }
 }
 
@@ -200,6 +200,10 @@ export async function withLock<T>(
   const lockPath = `${expandedTargetPath}.lock.d`;
   const pid = process.pid.toString();
   const owner = crypto.randomUUID();
+  // A distinct owner generation observed during the same admission attempt
+  // is a possible takeover, even when its PID was reused or is unverifiable.
+  // This attempt may wait for ordinary release but must not reclaim generation B.
+  let observedOwner: string | undefined;
 
   for (let i = 0; i < maxRetries; i++) {
     // Cancellation only governs admission. Once operation() starts, its real
@@ -210,6 +214,15 @@ export async function withLock<T>(
       await fs.mkdir(lockPath);
     } catch (err: any) {
       if (err?.code === "EEXIST") {
+        const current = await readReclaimIdentity(lockPath);
+        if (current) {
+          if (observedOwner && observedOwner !== current.owner) {
+            warn(`[lock] Owner generation changed while waiting; refusing reclaim: ${lockPath}`);
+            await waitForRetry(retryDelay, options.signal);
+            continue;
+          }
+          observedOwner = current.owner;
+        }
         if (await tryRemoveAbandonedLock(lockPath)) {
           continue;
         }
