@@ -142,6 +142,26 @@ exit 0
 `;
   }
 
+  // A POSIX '#!/bin/sh' file named 'ssh' cannot be invoked on Windows.
+  // Exercise remote-memory subprocess behavior with a real native cmd stub.
+  // Do not change production process spawning or silently skip remote checks.
+  if (process.platform === "win32" && name === "ssh" && typeof outputs === "number") {
+    const text = String(outputOrName ?? "");
+    if (/[\r\n]/.test(text)) throw new Error("Native ssh test stub requires one-line JSON");
+    const escaped = text
+      .replace(/\^/g, "^^")
+      .replace(/%/g, "%%")
+      .replace(/&/g, "^&")
+      .replace(/\|/g, "^|")
+      .replace(/</g, "^<")
+      .replace(/>/g, "^>");
+    const nativeStub = path.join(dir, "ssh.cmd");
+    await writeFile(nativeStub,
+      "@echo off\r\n" + (escaped ? "echo " + escaped + "\r\n" : "")
+      + "exit /b " + String(outputs) + "\r\n");
+    return nativeStub;
+  }
+
   const stubPath = path.join(dir, name);
   await writeFile(stubPath, scriptContent);
   await chmod(stubPath, 0o755);
