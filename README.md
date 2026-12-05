@@ -360,7 +360,7 @@ cm outcome failure b-x7k9p1 --summary "Rule led to wrong approach"
 # Apply recorded outcomes to playbook
 cm outcome-apply
 
-# Grade the rules shown in this session's logged briefing
+# Record a session outcome with shown-only provenance (no automatic rule vote)
 cm context "Test database migrations" --session migration-check --log-context
 cm outcome success --session migration-check
 
@@ -382,8 +382,8 @@ details after a lost response. The retry returns the original event ID and
 uses the original rule owners, even if the checkout has since acquired its
 own playbook. A changed payload or global playbook produces an error.
 Use a new request ID for each independent observation in a session. A keyed
-submission also records an empty briefing so a later retry cannot credit rules
-that appeared after that observation.
+submission also records an empty briefing so a later retry cannot associate
+rules displayed after that observation.
 
 After a project or linked worktree gains a local playbook, `outcome-apply`
 can still replay events recorded for that checkout in its previous shared log.
@@ -1654,7 +1654,7 @@ interface OutcomeRecord {
   errorCount?: number;
   hadRetries?: boolean;
   sentiment?: "positive" | "negative" | "neutral";
-  autoGraded?: boolean;          // Shown rules need stricter harm attribution
+  autoGraded?: boolean;          // Shown-only rules never receive automatic helpful/harmful votes
   transcriptEvidence?: Array<{
     ruleId: string;
     recordKeys: string[];        // Stable keys for original transcript records
@@ -2227,7 +2227,7 @@ server does not enable cross-origin browser access with CORS headers.
 |------|---------|------------|
 | `cm_context` | Get relevant rules + history for a task | `task: string, limit?: number, top?: number (deprecated), minScore?: number (0–10 relevance), history?: number, days?: number, workspace?: string, language?: string, framework?: string, taskType?: string, maxTokens?: number, sessionId?: string, logContext?: boolean` |
 | `cm_feedback` | Record helpful/harmful feedback | `bulletId: string, helpful?: boolean, harmful?: boolean, reason?: string, session?: string, workspace?: string` |
-| `cm_outcome` | Record a session outcome and apply implicit feedback | `sessionId: string, outcome: "success" \| "failure" \| "mixed" \| "partial", rulesUsed?: string[], workspace?: string, apply?: boolean (default true)` |
+| `cm_outcome` | Record a session outcome; only explicit rule attribution may vote | `sessionId: string, outcome: "success" \| "failure" \| "mixed" \| "partial", rulesUsed?: string[], workspace?: string, apply?: boolean (default true)` |
 | `cm_outcome_apply` | Replay stored outcomes without counting feedback twice | `workspace?: string, sessionId?: string, outcomeId?: string, limit?: number (1–1000, default 50), playbook?: string` |
 | `memory_search` | Search playbook bullets and/or cass history | `query: string, scope?: "playbook" \| "cass" \| "both", limit?: number, days?: number, workspace?: string, language?: string, framework?: string, taskType?: string` |
 | `memory_reflect` | Trigger reflection on recent sessions | `days?: number, maxSessions?: number, dryRun?: boolean, workspace?: string, agent?: string, session?: string` |
@@ -2249,23 +2249,28 @@ history search looks for additional matches within the selected workspace.
 
 To link a briefing to an outcome, call `cm_context` with `logContext: true` and a
 `sessionId`. Then call `cm_outcome` with the same `workspace` and
-`sessionId`. If you omit `rulesUsed`, the outcome can credit rules from the
-logged briefing as implicit feedback. Pass the IDs in `rulesUsed` when you know
-which rules the agent used. Context logging is off by default. A server can
+`sessionId`. If you omit `rulesUsed`, the outcome records the logged briefing's displayed
+rule IDs as source/exposure provenance, **not** evidence of rule-level benefit.
+Automatically harvested rules (`autoGraded: true`) never increment helpful or
+harmful counts, even after a successful task. To give explicit feedback, review
+the original result and pass only the independently attributed rule IDs. Context logging is off by default. A server can
 enable it with `CASS_CONTEXT_LOG=1`, and a client can disable it for a single
 request with `logContext: false`.
 
 New logged briefings keep the playbook that supplied each rule. If a project
-or linked worktree subsequently adds its own rule with the same ID, an inferred
-outcome still credits the original playbook. The lookup uses the latest briefing
-for that session in the same checkout at or before the outcome. Older briefings
-that contain only IDs use the playbooks available at grading time.
+or linked worktree subsequently adds a rule with the same ID, an inferred
+outcome preserves the original playbook owner for audit, **without grading it**.
+The lookup uses the latest briefing for the session in that checkout at or
+before the outcome. Older briefings with only IDs can be resolved for provenance
+but cannot create rule-level votes from shown-only context.
 
 `cm_outcome` durably records the event, then applies feedback using its stored
 rule owners and the selected workspace's scoring policy. Its result separates
 `recorded` from `feedback.status`, including `applied`, `partial` (missing rules),
-and `not_applicable` (no rules or insufficient evidence). Learning from these
-outcomes does not require an LLM. Set `apply: false` to record an event for later
+and `not_applicable` (no rules or insufficient evidence). Recording these
+session observations does not require an LLM. Reflection and evidence-based
+learning remain separate from rule-level scoring; shown-only session success
+is not a verified positive vote. Set `apply: false` to record an event for later
 application; the result reports `feedback.status: "deferred"` and a replay call.
 
 If feedback cannot be applied, the MCP result has `isError: true`,
