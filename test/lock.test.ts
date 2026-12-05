@@ -404,6 +404,63 @@ describe("withLock - Abandoned Lock Source Identity", () => {
   });
 });
 
+describe("withLock - Unverifiable Process And Owner Generation", () => {
+  it("treats OS permission errors as unknown process state, not a dead owner", async () => {
+    await withTempDir("lock-unknown-process-state", async (tempDir) => {
+      const target = join(tempDir, "state");
+      const lock = `${target}.lock.d`;
+      await mkdir(lock);
+      await writeFile(join(lock, "pid"), "999999");
+      await writeFile(join(lock, "owner"), "original-owner-generation");
+      const kill = process.kill;
+      (process as any).kill = (pid: number, signal: number) => {
+        if (pid === 999999 && signal === 0) {
+          throw Object.assign(new Error("permission unknown"), { code: "EACCES" });
+        }
+        return kill(pid, signal);
+      };
+      try {
+        await expect(withLock(target, async () => "UNSAFE", { retries: 2, delay: 5 }))
+          .rejects.toThrow(/Could not acquire lock/);
+      } finally {
+        (process as any).kill = kill;
+      }
+      expect(await readFile(join(lock, "owner"), "utf8")).toBe("original-owner-generation");
+    });
+  });
+
+  it("cannot remove a lock whose owner generation changes after dead-PID check", async () => {
+    await withTempDir("lock-changed-generation", async (tempDir) => {
+      const target = join(tempDir, "state");
+      const lock = `${target}.lock.d`;
+      await mkdir(lock);
+      await writeFile(join(lock, "pid"), "999999");
+      await writeFile(join(lock, "owner"), "original-owner-generation");
+      const kill = process.kill;
+      let replaced = false;
+      (process as any).kill = (pid: number, signal: number) => {
+        if (pid === 999999 && signal === 0) {
+          if (!replaced) {
+            replaced = true;
+            const { writeFileSync } = require("node:fs");
+            writeFileSync(join(lock, "owner"), "replacement-owner-generation", "utf8");
+          }
+          throw Object.assign(new Error("no such process"), { code: "ESRCH" });
+        }
+        return kill(pid, signal);
+      };
+      try {
+        await expect(withLock(target, async () => "UNSAFE", { retries: 2, delay: 5 }))
+          .rejects.toThrow(/Could not acquire lock/);
+      } finally {
+        (process as any).kill = kill;
+      }
+      expect(replaced).toBe(true);
+      expect(await readFile(join(lock, "owner"), "utf8")).toBe("replacement-owner-generation");
+    });
+  });
+});
+
 // =============================================================================
 // withLock - Stale Lock Detection
 // =============================================================================
