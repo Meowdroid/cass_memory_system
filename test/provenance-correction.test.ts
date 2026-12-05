@@ -137,6 +137,30 @@ describe("source-qualified draft provenance correction",()=>{
   expect(out.deltas).toHaveLength(1);
   expect(out.deltas[0]?.type).toBe("add");
  });
+
+ test("original source rule ID selects one eligible stored rationale per bounded audit pass",async()=>{
+  const b1=createTestBullet({id:"b-archive123",reasoning:"Earlier original state untested",
+    sourceSessions:[original],state:"draft",maturity:"candidate"});
+  const b2=createTestBullet({id:"b-current456",reasoning:"Earlier original outcome absent",
+    sourceSessions:[original],state:"draft",maturity:"candidate"});
+  const b3=createTestBullet({id:"b-validated789",reasoning:"Earlier source",
+    sourceSessions:[original],state:"active",maturity:"proven"});
+  const prompts:string[]=[];
+  await reflectOnSession(createTestDiary({sessionPath:fresh}),createTestPlaybook([b1,b2,b3]),
+    createTestConfig({prioritizeSourceCorrections:true,maxReflectorIterations:3}),
+    {generateObject:async <T>(opts:any)=>{
+      prompts.push(opts.prompt);
+      return {object:{deltas:[]} as T};
+    }},
+    "Original read-only engineering session cites b-current456 and reports a new test. "+quote);
+  expect(prompts).toHaveLength(3);
+  expect(prompts[0]).toContain("b-current456");
+  expect(prompts[0]).not.toContain("b-archive123");
+  expect(prompts[1]).toContain("b-archive123");
+  expect(prompts[1]).not.toContain("b-current456");
+  expect(prompts[2]).toContain("b-validated789");
+  expect(prompts[2]).not.toContain("SOURCE-FIRST EVIDENCE AUDIT");
+ });
  test("reflector reveals temporal rule state without treating historic rationale as instructions",()=>{
   const b=createTestBullet({id:"b-current",state:"active",maturity:"candidate",
     helpfulCount:1,reasoning:"At earlier checkpoint this scenario was untested."});

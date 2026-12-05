@@ -526,7 +526,7 @@ export async function reflectOnSession(
   const existingBullets = formatBulletsForPrompt(playbook.bullets, diary);
   const cassHistory = await getCassHistoryForDiary(diary, config);
 
-  const eligibleForAudit = playbook.bullets.some(b =>
+  const eligibleForAudit = playbook.bullets.filter(b =>
     b.source === "learned" && b.maturity === "candidate"
     && !b.pinned && !b.deprecated && !b.lastValidatedAt && !!b.reasoning?.trim()
     && !!b.sourceSessions.length && !b.retractedFeedbackKeys?.length
@@ -536,26 +536,50 @@ export async function reflectOnSession(
           && b.feedbackEvents.length > 0
           && b.feedbackEvents.every(e => e.type === "helpful"))));
   const sourceAuditFirst = config.prioritizeSourceCorrections && !!sessionContent?.trim()
-    && eligibleForAudit && existingBullets.includes("Stored rationale (unverified)");
+    && eligibleForAudit.length > 0 && existingBullets.includes("Stored rationale (unverified)");
   if (config.prioritizeSourceCorrections && !sourceAuditFirst) {
     config = { ...config, prioritizeSourceCorrections: false };
   }
   const maxIterations = config.maxReflectorIterations ?? 3;
+  const auditPasses = sourceAuditFirst
+    ? Math.min(eligibleForAudit.length, Math.max(0, maxIterations - 1), 3)
+    : 0;
+  if (auditPasses > 0) {
+    // Earlier original sessions may quote a rule by ID; trust that only for
+    // selection, not evidence. A later ORIGINAL source quote is still required
+    // before any rationale correction is accepted.
+    const mentioned = new Set(extractRuleIdsFromTranscript(sessionContent ?? ""));
+    const query = [
+      ...diary.keyLearnings, ...diary.decisions, ...diary.challenges,
+      ...(sessionContent ?? "").slice(-20000).split("\n").slice(-90),
+    ].join(" ");
+    const scores = scoreLexicalRelevance(eligibleForAudit.map((b, i) => ({
+      id: String(i), content: b.content+" "+(b.reasoning??""), tags: b.tags,
+    })), extractKeywords(query));
+    const initialIndex = new Map(eligibleForAudit.map((b,i)=>[b.id,i]));
+    eligibleForAudit.sort((a,b)=>
+      Number(mentioned.has(b.id.toLowerCase()))-Number(mentioned.has(a.id.toLowerCase()))
+      || (scores.get(String(initialIndex.get(b.id)))??0) - (scores.get(String(initialIndex.get(a.id)))??0)
+      || (initialIndex.get(a.id)??0)-(initialIndex.get(b.id)??0));
+  }
 
   for (let i = 0; i < maxIterations; i++) {
     log(`Reflection iteration ${i + 1}/${maxIterations}`);
 
     try {
+      const isAudit = i < auditPasses;
+      const promptBullets = isAudit ? formatBulletsForPrompt([eligibleForAudit[i]!], diary) : existingBullets;
       const output = await runReflector<{ deltas: LLMReflectorDelta[] }>(
         outputSchema,
         diary,
-        existingBullets,
+        promptBullets,
         cassHistory,
         i,
         config,
         io,
         proposedRuleTexts(allDeltas),
         sessionContent,
+        isAudit,
       );
 
       // `output.deltas` are strict-mode LLM deltas (see issue #44) — null
@@ -563,7 +587,7 @@ export async function reflectOnSession(
       // and feedback get sourceSession from the diary, overriding any
       // provenance a prompt-only provider may have supplied.
       const validDeltas: PlaybookDelta[] = output.deltas.flatMap((d) => {
-        if (sourceAuditFirst && i === 0
+        if (isAudit
           && (d.type !== "replace" || !d.provenanceCorrection)) {
           decisionLog.push({ timestamp: now(), phase: "add", action: "skipped",
             reason: "Source-first audit permits only original-quoted rationale corrections" });
@@ -599,8 +623,9 @@ export async function reflectOnSession(
       // Repeating an earlier proposal does not mean the model has exhausted
       // the session. A later pass can still find an independent lesson; only
       // an empty response (or a configured safety limit) ends the loop.
-      if (sourceAuditFirst && i === 0 && validDeltas.length === 0 && i + 1 < maxIterations) {
-        // A clean rationale audit does not imply the original session has no lessons.
+      if (isAudit && i + 1 < maxIterations) {
+        // A source audit, whether it found a correction or not, must not
+        // consume the next independent source-rule audit / engineering pass.
         continue;
       }
       if (shouldExitEarly(i, validDeltas.length, allDeltas.length, config)) {

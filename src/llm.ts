@@ -1726,6 +1726,7 @@ export async function runReflector<T>(
   io: LLMIO = DEFAULT_LLM_IO,
   earlierProposals: readonly string[] = [],
   sessionContent?: string,
+  sourceAuditPass = false,
 ): Promise<T> {
   // Only check env-based stubs when using default IO (backward compat for subprocess E2E tests).
   // When explicit LLMIO is injected, tests control responses directly via the io object.
@@ -1761,7 +1762,7 @@ Key Learnings: ${diary.keyLearnings.join("\n- ")}
 
   const earlier = earlierProposals.map((text) => text.trim()).filter((text) => text.length > 0);
   const iterationNote =
-    config.prioritizeSourceCorrections && iteration === 0
+    config.prioritizeSourceCorrections && sourceAuditPass
       ? `SOURCE-FIRST EVIDENCE AUDIT: Before proposing ANY new rule, compare
 the "Stored rationale (unverified)" of existing eligible helpful-only
 active candidates and original unvalidated drafts against LATER observed
