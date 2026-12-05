@@ -111,45 +111,46 @@ async function isLockStale(
 /**
  * Try to clean up a stale lock dir.
  */
+/**
+ * Reclamation requires the exact recorded owner generation as well as a
+ * well-formed PID. The directory age and parseInt(prefix) are not ownership.
+ * A missing/corrupt owner marker is an unresolved lock, not a dead worker.
+ */
+async function readReclaimIdentity(lockPath: string): Promise<
+  { pidText: string; pid: number; owner: string } | null
+> {
+  try {
+    const pidText = (await fs.readFile(`${lockPath}/pid`, "utf-8")).trim();
+    if (!/^[1-9]\\d*$/.test(pidText)) return null;
+    const pid = Number(pidText);
+    if (!Number.isSafeInteger(pid)) return null;
+    const owner = (await fs.readFile(`${lockPath}/owner`, "utf-8")).trim();
+    if (!owner) return null;
+    return { pidText, pid, owner };
+  } catch {
+    return null;
+  }
+}
+
+/** Try to clean up a proven-stale lock; unknown provenance blocks recovery. */
 async function tryRemoveStaleLock(
   lockPath: string,
   thresholdMs = STALE_LOCK_THRESHOLD_MS,
 ): Promise<boolean> {
-  try {
-    if (!(await isLockStale(lockPath, thresholdMs))) return false;
-    if (activeLocks.has(lockPath)) return false;
-
-    try {
-      const pidRaw = await fs.readFile(`${lockPath}/pid`, "utf-8");
-      const pidText = pidRaw.trim();
-      // Number.parseInt accepts malformed values like "99999garbage" and
-      // "0". An unverifiable PID is not permission to remove a live lock.
-      if (!/^[1-9]\d*$/.test(pidText)) {
-        warn(`[lock] Stale lock PID is invalid; preserving unknown owner: ${lockPath}`);
-        return false;
-      }
-      const pid = Number(pidText);
-      if (!Number.isSafeInteger(pid)) {
-        warn(`[lock] Stale lock PID is out of range; preserving unknown owner: ${lockPath}`);
-        return false;
-      }
-      // If the PID appears to still be running, treat the lock as active even if
-      // the heartbeat didn't update (e.g., debugger pause, OS sleep, or event-loop stalls).
-      if (pidIsRunning(pid)) return false;
-
-      if (await safeRemoveLockDir(lockPath, { expectedPid: pidText })) {
-        warn(`[lock] Removed stale lock: ${lockPath}`);
-        return true;
-      }
-      return false;
-    } catch {
-      // A missing/unreadable PID does not prove the owner is dead. Never
-      // take a stale mtime as permission to remove an unidentified owner.
-      warn(`[lock] Stale lock PID unreadable; preserving unknown owner: ${lockPath}`);
-      return false;
-    }
-  } catch {
-    // Failed to remove
+  if (!(await isLockStale(lockPath, thresholdMs))) return false;
+  if (activeLocks.has(lockPath)) return false;
+  const identity = await readReclaimIdentity(lockPath);
+  if (!identity) {
+    warn(`[lock] Stale lock PID/owner is unverified; preserving: ${lockPath}`);
+    return false;
+  }
+  if (pidIsRunning(identity.pid)) return false;
+  if (await safeRemoveLockDir(lockPath, {
+    expectedPid: identity.pidText,
+    expectedOwner: identity.owner,
+  })) {
+    warn(`[lock] Removed stale lock: ${lockPath}`);
+    return true;
   }
   return false;
 }
@@ -172,18 +173,14 @@ function pidIsRunning(pid: number): boolean {
  * leaving a fresh-but-orphaned lock that would otherwise block for the stale threshold duration.
  */
 async function tryRemoveAbandonedLock(lockPath: string): Promise<boolean> {
-  try {
-    const pidRaw = await fs.readFile(`${lockPath}/pid`, "utf-8");
-    const pid = Number.parseInt(pidRaw.trim(), 10);
-    if (!Number.isFinite(pid) || pid <= 0) return false;
-    if (pidIsRunning(pid)) return false;
-
-    if (!(await safeRemoveLockDir(lockPath, { expectedPid: pidRaw.trim() }))) return false;
-    warn(`[lock] Removed abandoned lock (dead PID ${pid}): ${lockPath}`);
-    return true;
-  } catch {
-    return false;
-  }
+  const identity = await readReclaimIdentity(lockPath);
+  if (!identity || pidIsRunning(identity.pid)) return false;
+  if (!(await safeRemoveLockDir(lockPath, {
+    expectedPid: identity.pidText,
+    expectedOwner: identity.owner,
+  }))) return false;
+  warn(`[lock] Removed abandoned lock (dead PID ${identity.pid}): ${lockPath}`);
+  return true;
 }
 
 /**
