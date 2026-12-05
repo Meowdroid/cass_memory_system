@@ -4,6 +4,7 @@ on:
     branches: [experiment/windows-native-ssh-stub-20261205]
     paths:
       - 'test/helpers/temp.ts'
+      - 'test/helpers/native-cass-executable.ts'
       - 'test/serve-command.test.ts'
       - '.github/workflows/native-cass-ssh-history-windows.yml'
   workflow_dispatch:
