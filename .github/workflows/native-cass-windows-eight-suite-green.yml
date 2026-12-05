@@ -7,6 +7,7 @@ on:
       - 'test/helpers/temp.ts'
       - 'test/helpers/native-cass-executable.ts'
       - 'src/utils.ts'
+      - 'src/outcome.ts'
       - 'src/config.ts'
       - 'src/workspace.ts'
       - 'src/lock.ts'
