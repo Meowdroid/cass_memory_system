@@ -1,0 +1,33 @@
+name: Native CASS Windows Git alias/source-scoped regression
+on:
+  push:
+    branches: [experiment/native-windows-workspace-20261205]
+    paths:
+      - '.github/workflows/native-windows-workspace-alias-regression.yml'
+      - 'test/windows-workspace-alias.test.ts'
+      - 'src/utils.ts'
+      - 'src/workspace.ts'
+      - 'src/commands/context.ts'
+      - 'src/playbook.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - name: Install frozen Bun dependencies
+        run: bun install --frozen-lockfile
+      - name: Verify caller-visible Git alias and nested workspace identity
+        run: bun test test/windows-workspace-alias.test.ts --timeout 15000
+      - name: Original context and MCP source-scoping regression
+        run: bun test test/context-command.test.ts test/serve-command.test.ts --timeout 120000
+      - name: TypeScript
+        run: bun run typecheck
