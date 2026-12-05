@@ -1761,7 +1761,23 @@ Key Learnings: ${diary.keyLearnings.join("\n- ")}
 
   const earlier = earlierProposals.map((text) => text.trim()).filter((text) => text.length > 0);
   const iterationNote =
-    iteration === 0
+    config.prioritizeSourceCorrections && iteration === 0
+      ? `SOURCE-FIRST EVIDENCE AUDIT: Before proposing ANY new rule, compare
+the "Stored rationale (unverified)" of existing eligible helpful-only
+active candidates and original unvalidated drafts against LATER observed
+outcomes in the ORIGINAL session evidence. If the earlier factual rationale
+is superseded but the directive remains useful, return ONLY a provenance-only
+"replace" delta with byte-identical newContent, bounded corrected newReasoning,
+and an EXACT contiguous original evidenceQuote from the later ORIGINAL
+session evidence, not a diary, prior rationale or historical transcript.
+The old rationale, sources, directive and votes remain append-only.
+An earlier claim that a scenario was untested can be historically true,
+while a later native test establishes only the new witnessed case.
+If no such factual basis correction is justified, output { "deltas": [] }.
+Do NOT generate generic additions, feedback or wording changes in this
+first pass. The next pass handles new general engineering lessons.
+Never claim cross-platform behavior or untested interruption windows.`
+    : iteration === 0
       ? ""
       : earlier.length === 0
         ? `This is iteration ${iteration + 1}. Focus on insights you may have missed in previous passes.`

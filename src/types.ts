@@ -538,6 +538,9 @@ export const ConfigSchema = z.object({
   diaryMiddleScanChars: z.number().int().min(0).max(200_000).default(8_000),
   // Separate escaped-source budget for each reflector pass; opt in for long evidence.
   reflectorSourceMaxChars: z.number().int().min(10_000).max(200_000).default(20_000),
+  // Disabled by default. First audit later original source for contradicted
+  // factual rationales, then resume standard engineering lesson extraction.
+  prioritizeSourceCorrections: z.boolean().default(false),
   dedupSimilarityThreshold: z.number().default(0.85),
   // Embedding cosine similarity at which the curator treats a new rule as a
   // rewording of an existing one and reinforces it instead of adding it.

@@ -526,6 +526,20 @@ export async function reflectOnSession(
   const existingBullets = formatBulletsForPrompt(playbook.bullets, diary);
   const cassHistory = await getCassHistoryForDiary(diary, config);
 
+  const eligibleForAudit = playbook.bullets.some(b =>
+    b.source === "learned" && b.maturity === "candidate"
+    && !b.pinned && !b.deprecated && !b.lastValidatedAt && !!b.reasoning?.trim()
+    && !!b.sourceSessions.length && !b.retractedFeedbackKeys?.length
+    && ((b.state === "draft" && b.feedbackEvents.length === 0
+          && b.helpfulCount === 0 && b.harmfulCount === 0)
+      || (b.state === "active" && b.helpfulCount > 0 && b.harmfulCount === 0
+          && b.feedbackEvents.length > 0
+          && b.feedbackEvents.every(e => e.type === "helpful"))));
+  const sourceAuditFirst = config.prioritizeSourceCorrections && !!sessionContent?.trim()
+    && eligibleForAudit && existingBullets.includes("Stored rationale (unverified)");
+  if (config.prioritizeSourceCorrections && !sourceAuditFirst) {
+    config = { ...config, prioritizeSourceCorrections: false };
+  }
   const maxIterations = config.maxReflectorIterations ?? 3;
 
   for (let i = 0; i < maxIterations; i++) {
@@ -549,6 +563,12 @@ export async function reflectOnSession(
       // and feedback get sourceSession from the diary, overriding any
       // provenance a prompt-only provider may have supplied.
       const validDeltas: PlaybookDelta[] = output.deltas.flatMap((d) => {
+        if (sourceAuditFirst && i === 0
+          && (d.type !== "replace" || !d.provenanceCorrection)) {
+          decisionLog.push({ timestamp: now(), phase: "add", action: "skipped",
+            reason: "Source-first audit permits only original-quoted rationale corrections" });
+          return [];
+        }
         const delta = normalizeLLMDelta(d, diary.sessionPath, sessionContent, config);
         if (!delta) {
           decisionLog.push({ timestamp: now(), phase: "add", action: "rejected",
@@ -579,6 +599,10 @@ export async function reflectOnSession(
       // Repeating an earlier proposal does not mean the model has exhausted
       // the session. A later pass can still find an independent lesson; only
       // an empty response (or a configured safety limit) ends the loop.
+      if (sourceAuditFirst && i === 0 && validDeltas.length === 0 && i + 1 < maxIterations) {
+        // A clean rationale audit does not imply the original session has no lessons.
+        continue;
+      }
       if (shouldExitEarly(i, validDeltas.length, allDeltas.length, config)) {
         const reason = validDeltas.length === 0 ? "no deltas"
           : allDeltas.length >= 50 ? `reached ${allDeltas.length} total deltas`

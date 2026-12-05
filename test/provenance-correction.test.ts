@@ -96,6 +96,47 @@ describe("source-qualified draft provenance correction",()=>{
   expect(curatePlaybook(createTestPlaybook([b]),[changed],createTestConfig(),undefined,options).applied).toBe(0);
   expect(curatePlaybook(createTestPlaybook([b]),[correction(b)],createTestConfig()).applied).toBe(0);
  });
+
+ test("source-first audit emits exact-source correction before general lessons",async()=>{
+  const b=createTestBullet({id:"b-active",state:"active",maturity:"candidate",
+    helpfulCount:1,feedbackEvents:[{type:"helpful",timestamp:"2026-11-28T00:00:00Z",sessionPath:original}],
+    reasoning:"Earlier source did not reproduce the scenario",sourceSessions:[original]});
+  const prompts:string[]=[];
+  const result=await reflectOnSession(createTestDiary({sessionPath:fresh}),createTestPlaybook([b]),createTestConfig({
+    prioritizeSourceCorrections:true,maxReflectorIterations:2
+  }),{generateObject:async <T>(opts:any)=>{
+    prompts.push(opts.prompt);
+    if(prompts.length===1)return {object:{deltas:[
+      {type:"add",bullet:{content:"Generic note to ignore",category:"testing"}},
+      {type:"replace",bulletId:b.id,newContent:b.content,reason:"New source",provenanceCorrection:{
+        newReasoning:"Later original native evidence proves exactly one reported case",evidenceQuote:quote}}
+    ]} as T};
+    return {object:{deltas:[{type:"add",bullet:{content:"Re-run the native tests after the final edit",category:"testing"}}]} as T};
+  }},quote);
+  expect(prompts).toHaveLength(2);
+  expect(prompts[0]).toContain("SOURCE-FIRST EVIDENCE AUDIT");
+  expect(prompts[1]).not.toContain("SOURCE-FIRST EVIDENCE AUDIT");
+  expect(result.deltas).toHaveLength(2);
+  expect(result.deltas[0]?.type).toBe("replace");
+  expect(result.deltas[1]?.type).toBe("add");
+  expect((result.deltas[0] as any).provenanceCorrection.evidenceSha256).toBe(hash);
+ });
+ test("no source correction still permits the next normal engineering lesson pass",async()=>{
+  const b=createTestBullet({id:"b-active",state:"active",maturity:"candidate",
+    helpfulCount:1,feedbackEvents:[{type:"helpful",timestamp:"2026-11-28T00:00:00Z",sessionPath:original}],
+    reasoning:"Earlier rationale",sourceSessions:[original]});
+  const prompts:string[]=[];
+  const out=await reflectOnSession(createTestDiary({sessionPath:fresh}),createTestPlaybook([b]),createTestConfig({
+    prioritizeSourceCorrections:true,maxReflectorIterations:2
+  }),{generateObject:async <T>(opts:any)=>{
+    prompts.push(opts.prompt);
+    return {object:prompts.length===1?{deltas:[]}:
+      {deltas:[{type:"add",bullet:{content:"Report exact OS lock tests and exit status",category:"testing"}}]} as T};
+  }},quote);
+  expect(prompts).toHaveLength(2);
+  expect(out.deltas).toHaveLength(1);
+  expect(out.deltas[0]?.type).toBe("add");
+ });
  test("reflector reveals temporal rule state without treating historic rationale as instructions",()=>{
   const b=createTestBullet({id:"b-current",state:"active",maturity:"candidate",
     helpfulCount:1,reasoning:"At earlier checkpoint this scenario was untested."});
