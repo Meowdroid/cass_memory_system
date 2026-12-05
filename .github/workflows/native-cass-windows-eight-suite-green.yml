@@ -1,0 +1,63 @@
+name: Native CASS Windows entire original 336 source tests green
+on:
+  push:
+    branches: [opencode-native-memory]
+    paths:
+      - '.github/workflows/native-cass-windows-eight-suite-green.yml'
+      - 'test/helpers/temp.ts'
+      - 'test/helpers/native-cass-executable.ts'
+      - 'src/utils.ts'
+      - 'src/config.ts'
+      - 'src/workspace.ts'
+      - 'src/lock.ts'
+      - 'src/reflection-commit.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - run: bun install --frozen-lockfile
+      - name: Verify all 336 original Windows source tests and remote-history route GREEN
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'cass-eight.stdout'
+          $err=Join-Path $env:RUNNER_TEMP 'cass-eight.stderr'
+          $args=@('test','test/lock.test.ts','test/cost.test.ts','test/reflect.test.ts','test/reflect-private-home.test.ts','test/reflect-provenance.test.ts','test/provenance-correction.test.ts','test/context-command.test.ts','test/serve-command.test.ts','--timeout','120000')
+          $p=Start-Process -FilePath (Get-Command bun).Source -ArgumentList $args -Wait -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
+          $all=[IO.File]::ReadAllText($out)+[IO.File]::ReadAllText($err)
+          $pass=[regex]::Matches($all,'(?m)^\s*(\d+) pass\s*$')
+          $fail=[regex]::Matches($all,'(?m)^\s*(\d+) fail\s*$')
+          $total=[regex]::Matches($all,'(?m)^Ran (\d+) tests across 8 files')
+          if($pass.Count -ne 1 -or $fail.Count -ne 1 -or $total.Count -ne 1){throw 'Missing unambiguous Bun summary'}
+          $passCount=[int]$pass[0].Groups[1].Value
+          $failCount=[int]$fail[0].Groups[1].Value
+          $testCount=[int]$total[0].Groups[1].Value
+          $failed=@($all -split "\r?\n" | Where-Object {$_ -match '^\(fail\) '} | ForEach-Object {$_ -replace '^\(fail\) (.+?) \[[^\]]+\]$','$1'} | Sort-Object -Unique)
+          Write-Output "NATIVE_CASS_EIGHT_SUITE checked=$testCount pass=$passCount fail=$failCount exit=$($p.ExitCode)"
+          $failed|ForEach-Object { Write-Output "UNEXPECTED_FAILED_TEST $_" }
+          if($testCount -ne 336){throw 'Original eight-file cohort size changed'}
+          if($p.ExitCode -ne 0 -or $passCount -ne 336 -or $failCount -ne 0 -or $failed.Count -ne 0){
+            throw "Original entire Windows cohort not GREEN; $passCount PASS / $failCount FAIL"
+          }
+          Write-Output 'NATIVE_CASS_EIGHT_SUITE_336_OF_336_STRICT_GREEN'
+      - name: TypeScript check
+        run: bun run typecheck
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cass-native-windows-original-eight-suite-strict-green
+          path: |
+            ${{ runner.temp }}/cass-eight.stdout
+            ${{ runner.temp }}/cass-eight.stderr
+          if-no-files-found: warn
+          retention-days: 14
