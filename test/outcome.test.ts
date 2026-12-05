@@ -461,15 +461,15 @@ describe("scoreImplicitFeedback", () => {
       expect(result).toBeNull();
     });
 
-    it("still grades harm for an auto-graded FAILURE with a small (citation-sized) rule set", () => {
-      // Small-N deliberate-citation-sized sets on a real failure are trusted.
+    it("does not blame even a small auto-harvested rule set without causal action proof", () => {
+      // A small context can still be merely displayed; size never proves use.
       const result = scoreImplicitFeedback({
         sessionId: "s",
         outcome: "failure",
         rulesUsed: ["b-abc123", "b-def456"],
         autoGraded: true,
       });
-      expect(result?.type).toBe("harmful");
+      expect(result).toBeNull();
     });
 
     it("does NOT apply the blast-radius guard to manual (non-auto) outcomes", () => {
