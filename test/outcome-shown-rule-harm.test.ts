@@ -1,5 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { canonicalStoragePath } from "../src/utils.js";
 import { applyOutcomeFeedback, scoreImplicitFeedback, type OutcomeRecord } from "../src/outcome.js";
 import { loadPlaybook, savePlaybook } from "../src/playbook.js";
 import { createTestBullet, createTestConfig, createTestPlaybook } from "./helpers/factories.js";
@@ -92,5 +95,18 @@ describe("Durable native negative feedback must be explicitly attributed", () =>
       expect(bullet.harmfulCount).toBe(1);
       expect(bullet.helpfulCount).toBe(0);
     });
+  });
+});
+
+describe("Native canonical outcome owner path across filesystem aliases", () => {
+  it("preserves the file-address while canonicalizing the real parent directory", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "cass-owner-alias-"));
+    try {
+      const createdParent = await fs.realpath(root);
+      const expected = path.join(createdParent, "future-playbook.yaml");
+      expect(canonicalStoragePath(path.join(root, "future-playbook.yaml"))).toBe(expected);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
   });
 });

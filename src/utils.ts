@@ -1344,7 +1344,11 @@ export function canonicalStoragePath(filePath: string): string {
   let directory = path.dirname(resolved);
   for (;;) {
     try {
-      return path.join(realpathSync(directory), ...suffix);
+      // Native resolution uses one stable path identity across Windows 8.3
+      // aliases (RUNNER~1 vs runneradmin), as async fs.realpath does.
+      // Keep the unresolved leaf suffix so atomic replacements do not follow
+      // a symlink at the final component.
+      return path.join(realpathSync.native(directory), ...suffix);
     } catch (error: any) {
       if (error?.code !== "ENOENT") throw error;
       const parent = path.dirname(directory);
