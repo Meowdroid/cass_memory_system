@@ -151,7 +151,8 @@ describe("applyOutcomeFeedback", () => {
       const cfg = createTestConfig({ playbookPath });
       try {
         const result = await applyOutcomeFeedback(outcome, cfg);
-        expect(result.applied).toBe(1);
+        expect(result.applied).toBe(0);
+        expect((await loadPlaybook(playbookPath)).bullets[0].helpfulCount).toBe(0);
       } finally {
         process.chdir(prevCwd);
       }
@@ -200,8 +201,8 @@ describe("durable outcome identity and ownership", () => {
       const replay = Bun.spawnSync([process.execPath, path.join(import.meta.dir, "../src/cm.ts"),
         "outcome-apply", "--session", session, "--workspace", env.home, "--json"], { cwd: env.home });
       expect(replay.exitCode).toBe(0);
-      expect(JSON.parse(replay.stdout.toString()).data).toMatchObject({ applied: 2, missing: [] });
-      expect((await loadPlaybook(config.playbookPath)).bullets.map(bullet => bullet.helpfulCount)).toEqual([1, 0, 1]);
+      expect(JSON.parse(replay.stdout.toString()).data).toMatchObject({ applied: 0, missing: [] });
+      expect((await loadPlaybook(config.playbookPath)).bullets.map(bullet => bullet.helpfulCount)).toEqual([0, 0, 0]);
       expect((await applyOutcomeFeedback(outcomes, config)).applied).toBe(0);
       expect(outcomes.every(record => record.rulesUsed === undefined)).toBe(true);
     });
@@ -479,8 +480,8 @@ describe("durable outcome identity and ownership", () => {
       await fs.appendFile(contextPath, JSON.stringify({
         session: "shared", workspace: secondWorkspace, ruleIds: ["b-first"], timestamp: "2026-01-03T00:00:00Z",
       }) + "\n");
-      await applyOutcomeFeedback(record, config);
-      expect((await loadPlaybook(config.playbookPath)).bullets.map(bullet => bullet.helpfulCount)).toEqual([0, 1]);
+      expect((await applyOutcomeFeedback(record, config)).applied).toBe(0);
+      expect((await loadPlaybook(config.playbookPath)).bullets.map(bullet => bullet.helpfulCount)).toEqual([0, 0]);
     });
   });
 
@@ -772,7 +773,7 @@ describe("automatic transcript evidence consumption", () => {
     });
   }
 
-  test("separately prepared automatic outcomes consume identical source evidence once", async () => {
+  test("separately prepared automatic outcomes preserve source evidence without voting", async () => {
     await withEvidencePlaybook(async ({ config, prepare, read, workspace }) => {
       const entries = [evidence("b-evidence1", "1"), evidence("b-evidence2", "2")];
       const first = await prepare(entries);
@@ -780,108 +781,90 @@ describe("automatic transcript evidence consumption", () => {
       expect(first.id).not.toBe(second.id);
       await persistOutcomeRecord(first, config);
       await persistOutcomeRecord(second, config);
-      expect((await applyOutcomeFeedback(first, config)).applied).toBe(2);
+      expect((await applyOutcomeFeedback(first, config)).applied).toBe(0);
       expect((await applyOutcomeFeedback(second, config)).applied).toBe(0);
       const loaded = await loadOutcomes(config, 100, workspace);
       expect(loaded).toHaveLength(2);
       expect(loaded.every(record => record.transcriptEvidence?.length === 2)).toBe(true);
       expect((await applyOutcomeFeedback(loaded, config)).applied).toBe(0);
-      expect((await read()).bullets.map(bullet => bullet.helpfulCount)).toEqual([1, 1]);
-      expect((await read()).bullets[0].feedbackEvents[0].transcriptEvidenceKeys).toEqual([key("1")]);
+      expect((await read()).bullets.map(bullet => bullet.helpfulCount)).toEqual([0, 0]);
+      expect((await read()).bullets.every(bullet => bullet.feedbackEvents.length === 0)).toBe(true);
     });
   });
 
-  test("reflushes already-consumed evidence for a new outcome without rewriting feedback", async () => {
+  test("replayed shown-only evidence does not open or mutate a playbook", async () => {
     await withEvidencePlaybook(async ({ config, prepare, read }) => {
       const first = await prepare([evidence("b-evidence1", "1")]);
       const repeated = await prepare([evidence("b-evidence1", "1")]);
-      expect(repeated.id).not.toBe(first.id);
-      expect((await applyOutcomeFeedback(first, config)).applied).toBe(1);
       const before = await fs.readFile(config.playbookPath, "utf8");
       const originalOpen = fs.open.bind(fs);
-      const restoreHandles: Array<() => void> = [];
-      let failing = true;
-      let flushes = 0;
       const openSpy = spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
-        const handle = await originalOpen(...args);
         if (String(args[0]) === canonicalStoragePath(config.playbookPath)) {
-          const sync = handle.sync.bind(handle);
-          const syncSpy = spyOn(handle, "sync").mockImplementation(async () => {
-            flushes++;
-            if (failing) throw new Error("injected consumed-evidence flush failure");
-            await sync();
-          });
-          restoreHandles.push(() => syncSpy.mockRestore());
+          throw new Error("automatic exposed-only outcome attempted to open playbook");
         }
-        return handle;
+        return originalOpen(...args);
       });
       try {
-        await expect(applyOutcomeFeedback(repeated, config)).rejects.toThrow("consumed-evidence flush failure");
-        expect(await fs.readFile(config.playbookPath, "utf8")).toBe(before);
-        failing = false;
+        expect((await applyOutcomeFeedback(first, config)).applied).toBe(0);
         expect((await applyOutcomeFeedback(repeated, config)).applied).toBe(0);
-        expect(flushes).toBe(2);
         expect(await fs.readFile(config.playbookPath, "utf8")).toBe(before);
-        const bullet = (await read()).bullets[0];
-        expect(bullet.helpfulCount).toBe(1);
-        expect(bullet.feedbackEvents.map(event => event.outcomeId)).toEqual([first.id!]);
       } finally {
         openSpy.mockRestore();
-        for (const restore of restoreHandles) restore();
       }
+      expect((await read()).bullets.every(b => b.feedbackEvents.length === 0)).toBe(true);
     });
   });
 
-  test.each([false, true])("partial overlaps consume only new keys in either order (reverse=%s)", async reverse => {
+  test.each([false, true])("overlapping auto-exposure never turns into feedback in either order (reverse=%s)", async reverse => {
     await withEvidencePlaybook(async ({ config, prepare, read }) => {
       const first = await prepare([evidence("b-evidence1", "1", "2")]);
       const second = await prepare([evidence("b-evidence1", "2", "3")]);
       const ordered = reverse ? [second, first] : [first, second];
-      expect((await applyOutcomeFeedback(ordered, config)).applied).toBe(2);
+      expect((await applyOutcomeFeedback(ordered, config)).applied).toBe(0);
       expect((await applyOutcomeFeedback([...ordered].reverse(), config)).applied).toBe(0);
       const [bullet, unrelated] = (await read()).bullets;
-      expect(bullet.helpfulCount).toBe(2);
+      expect(bullet.helpfulCount).toBe(0);
       expect(unrelated.helpfulCount).toBe(0);
-      expect(bullet.feedbackEvents.flatMap(event => event.transcriptEvidenceKeys ?? []).sort())
-        .toEqual([key("1"), key("2"), key("3")]);
-      expect(bullet.feedbackEvents.map(event => event.transcriptEvidenceKeys?.length)).toEqual([2, 1]);
+      expect(bullet.feedbackEvents).toEqual([]);
+      expect(unrelated.feedbackEvents).toEqual([]);
     });
   });
 
-  test("overlapping full and incremental histories cannot credit an unrelated old rule again", async () => {
+  test("overlapping full and incremental exposure histories cannot credit any shown rule", async () => {
     await withEvidencePlaybook(async ({ config, prepare, read }) => {
       const prefix = await prepare([evidence("b-evidence1", "1")]);
       const whole = await prepare([evidence("b-evidence1", "1"), evidence("b-evidence2", "2")]);
       const suffix = await prepare([evidence("b-evidence2", "2")]);
-      expect((await applyOutcomeFeedback(prefix, config)).applied).toBe(1);
-      expect((await applyOutcomeFeedback(whole, config)).applied).toBe(1);
+      expect((await applyOutcomeFeedback(prefix, config)).applied).toBe(0);
+      expect((await applyOutcomeFeedback(whole, config)).applied).toBe(0);
       expect((await applyOutcomeFeedback(suffix, config)).applied).toBe(0);
-      expect((await read()).bullets.map(bullet => bullet.helpfulCount)).toEqual([1, 1]);
+      expect((await read()).bullets.map(bullet => bullet.helpfulCount)).toEqual([0, 0]);
     });
   });
 
-  test("new appended evidence counts while a changed verdict cannot reuse old evidence", async () => {
+  test("new exposure and changed automatic verdict neither credit nor condemn the rule", async () => {
     await withEvidencePlaybook(async ({ config, prepare, read }) => {
       const initial = await prepare([evidence("b-evidence1", "1")]);
       const reclassified = await prepare([evidence("b-evidence1", "1")], "failure");
       const appended = await prepare([evidence("b-evidence1", "2")]);
-      expect((await applyOutcomeFeedback(initial, config)).applied).toBe(1);
+      expect((await applyOutcomeFeedback(initial, config)).applied).toBe(0);
       expect((await applyOutcomeFeedback(reclassified, config)).applied).toBe(0);
-      expect((await applyOutcomeFeedback(appended, config)).applied).toBe(1);
+      expect((await applyOutcomeFeedback(appended, config)).applied).toBe(0);
       const bullet = (await read()).bullets[0];
-      expect(bullet.helpfulCount).toBe(2);
+      expect(bullet.helpfulCount).toBe(0);
       expect(bullet.harmfulCount).toBe(0);
+      expect(bullet.feedbackEvents).toEqual([]);
     });
   });
 
-  test("concurrent outcomes consume shared keys atomically", async () => {
+  test("concurrent auto-outcomes do not manufacture a shared positive vote", async () => {
     await withEvidencePlaybook(async ({ config, prepare, read }) => {
       const entries = [evidence("b-evidence1", "1")];
       const records = await Promise.all([prepare(entries), prepare(entries)]);
       const results = await Promise.all(records.map(record => applyOutcomeFeedback(record, config)));
-      expect(results.reduce((total, result) => total + result.applied, 0)).toBe(1);
-      expect((await read()).bullets[0].helpfulCount).toBe(1);
-      expect((await read()).bullets[0].feedbackEvents).toHaveLength(1);
+      expect(results.reduce((total, result) => total + result.applied, 0)).toBe(0);
+      expect((await read()).bullets[0].helpfulCount).toBe(0);
+      expect((await read()).bullets[0].feedbackEvents).toHaveLength(0);
     });
   });
 
@@ -904,21 +887,24 @@ describe("automatic transcript evidence consumption", () => {
     });
   });
 
-  test("legacy feedback without source keys does not invent record provenance", async () => {
+  test("legacy automatically shown rules cannot vote, while explicit reviewed feedback can", async () => {
     await withEvidencePlaybook(async ({ config, prepare, read }) => {
       const record = await prepare([evidence("b-evidence1", "1")]);
-      const legacy = { ...record, id: "legacy-automatic-event", transcriptEvidence: undefined, rulesUsed: ["b-evidence1"] };
-      expect((await applyOutcomeFeedback(legacy, config)).applied).toBe(1);
-      expect((await applyOutcomeFeedback(record, config)).applied).toBe(1);
+      const legacy = { ...record, id: "legacy-automatic-event", transcriptEvidence: undefined };
+      expect((await applyOutcomeFeedback(legacy, config)).applied).toBe(0);
       expect((await applyOutcomeFeedback(record, config)).applied).toBe(0);
-      const bullet = (await read()).bullets[0];
-      expect(bullet.helpfulCount).toBe(2);
-      expect(bullet.feedbackEvents[0].transcriptEvidenceKeys).toBeUndefined();
-      expect(bullet.feedbackEvents[1].transcriptEvidenceKeys).toEqual([key("1")]);
+      expect((await read()).bullets[0].feedbackEvents).toEqual([]);
+      const reviewed = {
+        ...record, id: "explicit-reviewed-event", autoGraded: undefined,
+        transcriptEvidence: undefined, rulesUsed: ["b-evidence1"],
+      };
+      expect((await applyOutcomeFeedback(reviewed, config)).applied).toBe(1);
+      expect((await read()).bullets[0].helpfulCount).toBe(1);
+      expect((await read()).bullets[0].feedbackEvents[0].transcriptEvidenceKeys).toBeUndefined();
     });
   });
 
-  test("context-enriched manual outcomes remain separate events without transcript evidence", async () => {
+  test("context-backfilled auto outcomes remain uncredited while explicit rules remain gradable", async () => {
     await withTempCassHome(async env => {
       const config = createTestConfig({ playbookPath: path.join(env.cassMemoryDir, "playbook.yaml") });
       await savePlaybook(createTestPlaybook([createTestBullet({ id: "b-evidence1" })]), config.playbookPath);
@@ -930,8 +916,13 @@ describe("automatic transcript evidence consumption", () => {
       expect(first.autoGraded).toBe(true);
       expect(first.transcriptEvidence).toBeUndefined();
       expect(first.id).not.toBe(second.id);
-      expect((await applyOutcomeFeedback([first, second], config)).applied).toBe(2);
-      expect((await loadPlaybook(config.playbookPath)).bullets[0].helpfulCount).toBe(2);
+      expect((await applyOutcomeFeedback([first, second], config)).applied).toBe(0);
+      const explicit = await prepareOutcome({
+        sessionId: "reviewed-manual", outcome: "success", workspace: env.home,
+        rulesUsed: ["b-evidence1"],
+      }, config);
+      expect((await applyOutcomeFeedback(explicit, config)).applied).toBe(1);
+      expect((await loadPlaybook(config.playbookPath)).bullets[0].helpfulCount).toBe(1);
     });
   });
 });
