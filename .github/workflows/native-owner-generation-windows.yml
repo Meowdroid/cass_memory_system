@@ -1,0 +1,61 @@
+name: Native CASS Windows lock owner generation regression
+on:
+  workflow_dispatch:
+  push:
+    branches: [opencode-native-memory]
+    paths:
+      - '.github/workflows/native-owner-generation-windows.yml'
+      - 'src/lock.ts'
+      - 'test/lock.test.ts'
+permissions:
+  contents: read
+jobs:
+  original-red:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 10409e9f58afe1b0a610852c096db4ca50d045d3
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - name: Verify frozen original test-only commit is RED on owner generation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          bun install --frozen-lockfile
+          if($LASTEXITCODE -ne 0){throw 'Frozen dependency installation failed'}
+          $log=Join-Path $env:RUNNER_TEMP 'original-red.log'
+          $proc=Start-Process -FilePath (Get-Command bun).Source -ArgumentList @('test','test/lock.test.ts','--timeout','15000') -NoNewWindow -Wait -PassThru -RedirectStandardOutput $log -RedirectStandardError (Join-Path $env:RUNNER_TEMP 'original-red.stderr')
+          $full=[IO.File]::ReadAllText($log)+[IO.File]::ReadAllText((Join-Path $env:RUNNER_TEMP 'original-red.stderr'))
+          Write-Output $full
+          if($proc.ExitCode -eq 0){throw 'Original CASS regression unexpectedly GREEN'}
+          if($full -notmatch 'another owner with same PID' -or $full -notmatch 'fail'){throw 'RED was not the owner-generation regression'}
+          Write-Output 'NATIVE_CASS_FROZEN_OWNER_GENERATION_RED_CONFIRMED'
+  corrected-green:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c2599974ab2f4153f284260f125c7f0cd65641e9
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - name: Verify corrected owner-fenced source is GREEN on same native suite
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          bun install --frozen-lockfile
+          if($LASTEXITCODE -ne 0){throw 'Frozen dependency installation failed'}
+          $out=Join-Path $env:RUNNER_TEMP 'corrected-green.log'
+          $err=Join-Path $env:RUNNER_TEMP 'corrected-green.stderr'
+          $proc=Start-Process -FilePath (Get-Command bun).Source -ArgumentList @('test','test/lock.test.ts','--timeout','15000') -NoNewWindow -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+          $full=[IO.File]::ReadAllText($out)+[IO.File]::ReadAllText($err)
+          Write-Output $full
+          if($proc.ExitCode -ne 0){throw 'Corrected native CASS lock suite failed'}
+          if($full -notmatch 'another owner with same PID'){throw 'Test discovery missed the owner-generation gate'}
+          Write-Output 'NATIVE_CASS_FORK_LOCK_GREEN'
