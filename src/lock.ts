@@ -109,9 +109,6 @@ async function isLockStale(
 }
 
 /**
- * Try to clean up a stale lock dir.
- */
-/**
  * Reclamation requires the exact recorded owner generation as well as a
  * well-formed PID. The directory age and parseInt(prefix) are not ownership.
  * A missing/corrupt owner marker is an unresolved lock, not a dead worker.
@@ -121,7 +118,7 @@ async function readReclaimIdentity(lockPath: string): Promise<
 > {
   try {
     const pidText = (await fs.readFile(`${lockPath}/pid`, "utf-8")).trim();
-    if (!/^[1-9]\\d*$/.test(pidText)) return null;
+    if (!/^[1-9]\d*$/.test(pidText)) return null;
     const pid = Number(pidText);
     if (!Number.isSafeInteger(pid)) return null;
     const owner = (await fs.readFile(`${lockPath}/owner`, "utf-8")).trim();
