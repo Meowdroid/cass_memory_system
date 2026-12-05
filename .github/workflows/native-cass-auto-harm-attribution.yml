@@ -6,7 +6,9 @@ on:
       - '.github/workflows/native-cass-auto-harm-attribution.yml'
       - 'test/outcome-shown-rule-harm.test.ts'
       - 'test/outcome.test.ts'
+      - 'test/outcome-apply.test.ts'
       - 'src/outcome.ts'
+      - 'src/utils.ts'
   workflow_dispatch:
 permissions:
   contents: read
