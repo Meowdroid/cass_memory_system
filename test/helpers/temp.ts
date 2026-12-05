@@ -1,4 +1,5 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -46,6 +47,27 @@ type LegacyCassStubOptions = {
   expand?: string;
   timeline?: string;
 };
+
+let nativeCassExecutablePromise: Promise<string> | undefined;
+
+async function compiledWindowsCassFixture(): Promise<string> {
+  if (!nativeCassExecutablePromise) {
+    nativeCassExecutablePromise = (async () => {
+      const directory = await mkdtemp(path.join(tmpdir(), "cass-native-test-exe-"));
+      const executable = path.join(directory, "cass.exe");
+      const source = path.join(import.meta.dir, "native-cass-executable.ts");
+      const built = Bun.spawnSync([process.execPath, "build", "--compile", source, "--outfile", executable], {
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      if (built.exitCode !== 0) {
+        throw new Error("Native Windows CASS test compilation failed: " + built.stderr.toString());
+      }
+      return executable;
+    })();
+  }
+  return nativeCassExecutablePromise;
+}
 
 export async function makeCassStub(
   dir: string,
@@ -140,6 +162,58 @@ exit ${exitCode}
 echo '${outputs}'
 exit 0
 `;
+  }
+
+  // Node execFile requires a native .exe rather than a shell .cmd or sh
+  // script. The test-only binary reads per-case JSON beside its executable.
+  if (process.platform === "win32" && name === "cass") {
+    const originalExit = typeof outputs === "number" ? outputs
+      : looksLikeLegacy ? (outputs as LegacyCassStubOptions).exitCode ?? 0 : 0;
+    const legacy = looksLikeLegacy ? (outputs as LegacyCassStubOptions) : null;
+    const fakeOutputs = legacy ? {
+      search: legacy.search ?? '[{"source_path":"/sessions/s1.jsonl","line_number":1,"agent":"stub","snippet":"hello","score":0.9}]',
+      export: legacy.export ?? "# Session transcript",
+      expand: legacy.expand ?? "context lines",
+      timeline: legacy.timeline ?? '{"groups":[{"date":"2025-01-01","sessions":[{"path":"/sessions/s1.jsonl","agent":"stub"}]}]}',
+    } : typeof outputs === "number" ? { search: String(outputOrName ?? "") }
+      : outputs && typeof outputs === "object" ? outputs : { search: String(outputs ?? "") };
+    const nativeStub = path.join(dir, "cass.exe");
+    await copyFile(await compiledWindowsCassFixture(), nativeStub);
+    await writeFile(nativeStub + ".json", JSON.stringify({
+      exitCode: originalExit,
+      healthExit: legacy?.healthExit ?? originalExit,
+      indexExit: legacy?.indexExit ?? originalExit,
+      outputs: fakeOutputs,
+    }));
+    const probe = spawnSync(nativeStub, ["--version"], {
+      stdio: "pipe", timeout: 2500, encoding: "utf8",
+    });
+    if (probe.error || probe.status !== 0) {
+      throw new Error("Native CASS test executable --version contract failed: "
+        + JSON.stringify({ status: probe.status, error: String(probe.error ?? ""),
+          stderr: String(probe.stderr ?? ""), stdout: String(probe.stdout ?? "") }));
+    }
+    return nativeStub;
+  }
+
+  // A POSIX '#!/bin/sh' file named 'ssh' cannot be invoked on Windows.
+  // Exercise remote-memory subprocess behavior with a real native cmd stub.
+  // Do not change production process spawning or silently skip remote checks.
+  if (process.platform === "win32" && name === "ssh" && typeof outputs === "number") {
+    const text = String(outputOrName ?? "");
+    if (/[\r\n]/.test(text)) throw new Error("Native ssh test stub requires one-line JSON");
+    const escaped = text
+      .replace(/\^/g, "^^")
+      .replace(/%/g, "%%")
+      .replace(/&/g, "^&")
+      .replace(/\|/g, "^|")
+      .replace(/</g, "^<")
+      .replace(/>/g, "^>");
+    const nativeStub = path.join(dir, "ssh.cmd");
+    await writeFile(nativeStub,
+      "@echo off\r\n" + (escaped ? "echo " + escaped + "\r\n" : "")
+      + "exit /b " + String(outputs) + "\r\n");
+    return nativeStub;
   }
 
   const stubPath = path.join(dir, name);
