@@ -32,7 +32,7 @@ export function formatBulletsForPrompt(bullets: PlaybookBullet[], diary?: DiaryE
     const scope = `${bullet.scope}${selector ? `:${selector}` : ""}`;
     const header = `### ${bullet.category || "uncategorized"}\n`;
     const role = isAntiPattern(bullet) ? "Pitfall to avoid: " : "";
-    const line = `- [${bullet.id}] ${icon} ${role}${bullet.content} (${bullet.helpfulCount}+ / ${bullet.harmfulCount}-; scope=${scope})\n`;
+    const line = `- [${bullet.id}] ${icon} ${role}${bullet.content} (${bullet.helpfulCount}+ / ${bullet.harmfulCount}-; state=${bullet.state}; maturity=${bullet.maturity}; scope=${scope})\n`;
     return { bullet, index, header, line };
   });
   const headers = new Set(rows.map(row => row.header));

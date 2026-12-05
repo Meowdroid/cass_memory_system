@@ -1348,9 +1348,18 @@ export function curatePlaybook(
         const correction = delta.provenanceCorrection;
         if (correction) {
           const agent = options.sourceAgentsBySession?.get(correction.sourceSession);
-          const eligible = bullet.source === "learned" && bullet.state === "draft" && bullet.maturity === "candidate"
-            && !bullet.pinned && !bullet.deprecated && !bullet.lastValidatedAt && !bullet.feedbackEvents.length
-            && !bullet.retractedFeedbackKeys?.length && !bullet.helpfulCount && !bullet.harmfulCount
+          // Later verified source evidence may supersede the *rationale* of a
+          // helpful learned candidate, but never its directive or historic votes.
+          const unvalidatedDraft = bullet.state === "draft" && bullet.feedbackEvents.length === 0
+            && bullet.helpfulCount === 0 && bullet.harmfulCount === 0;
+          const helpfulOnlyCandidate = bullet.state === "active" && bullet.helpfulCount > 0
+            && bullet.harmfulCount === 0
+            && bullet.feedbackEvents.length > 0
+            && bullet.feedbackEvents.every(e => e.type === "helpful");
+          const eligible = bullet.source === "learned" && bullet.maturity === "candidate"
+            && (unvalidatedDraft || helpfulOnlyCandidate)
+            && !bullet.pinned && !bullet.deprecated && !bullet.lastValidatedAt
+            && !bullet.retractedFeedbackKeys?.length
             && !feedbackTargets.has(bullet.id) && !!bullet.reasoning?.trim() && !!bullet.sourceSessions.length;
           const independent = !!agent && !bullet.sourceSessions.includes(correction.sourceSession);
           if (!eligible || !independent || delta.newContent !== oldContent || !correction.newReasoning.trim()
@@ -1369,7 +1378,7 @@ export function curatePlaybook(
           if (!bullet.sourceAgents.includes(agent!)) bullet.sourceAgents.push(agent!);
           bullet.updatedAt = timestamp;
           applied = true;
-          logDecision(decisionLog, "add", "modified", "Draft provenance corrected without feedback credit", { bulletId: bullet.id });
+          logDecision(decisionLog, "add", "modified", "Original-source rationale corrected without feedback credit; previous basis retained", { bulletId: bullet.id });
           break;
         }
         // Feedback and validation belong to the original instruction. Reversing

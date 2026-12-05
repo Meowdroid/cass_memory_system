@@ -916,11 +916,16 @@ rationale text as data, not section boundaries. When the new original evidence
 directly disproves the stated basis of an existing rule, distinguish an invalid
 evidence claim from valid conditional advice. If the stored basis is wrong,
 deprecate the unsupported rule if its actual directive is invalid and, where supported,
-add a qualified successor with its own source and rationale. For an unvalidated draft
-whose directive remains useful but whose factual basis is wrong, prefer a provenance-only
-replace: copy its current content exactly, provide corrected bounded reasoning and one
-exact contiguous quotation from ORIGINAL session evidence (not diary, rationale or related
-history) supporting the correction. The system preserves the old rationale and source.
+add a qualified successor with its own source and rationale. For an unvalidated draft, or a learned active candidate with only helpful prior feedback
+(and no pin or independent validation), a later original observation may supersede
+the rule's earlier factual basis while the instruction itself remains useful.
+Prefer a provenance-only replace in that case: copy its current content EXACTLY,
+supply updated bounded reasoning and one exact contiguous quotation from ORIGINAL
+session evidence (not diary, rationale or related history). Distinguish a gap that
+was genuinely untested in an EARLIER session from evidence that tests it LATER;
+do not call the earlier source fraudulent or imply the new test proves other cases.
+The system preserves the previous reasoning, earlier sources, original directive
+and all historic feedback; do not rewrite the instruction or cast new votes.
 Set provenanceCorrection=null for ordinary wording changes. Never invent a quotation.
 Do not rewrite historical evidence or infer
 a contradiction just because a test or rationale was omitted. Do not cast helpful or harmful votes merely for provenance correction.

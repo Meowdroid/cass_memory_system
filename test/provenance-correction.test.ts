@@ -1,3 +1,5 @@
+import { PROMPTS } from "../src/llm.js";
+import { formatBulletsForPrompt } from "../src/reflect.js";
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { curatePlaybook } from "../src/curate.js";
@@ -48,4 +50,62 @@ describe("source-qualified draft provenance correction",()=>{
 
   }
  });
+
+ test("helpful-only active candidate can update rationale but not directive or historical votes",()=>{
+  const b=createTestBullet({
+    id:"b-helpful-active",
+    content:"Use the OS lock for exclusion and PID file only as diagnostic.",
+    reasoning:"At the earlier original checkpoint, the stale PID interval had not yet been reproduced.",
+    state:"active",maturity:"candidate",helpfulCount:1,
+    feedbackEvents:[{type:"helpful",timestamp:"2026-11-28T00:00:00Z",sessionPath:original}],
+    sourceSessions:[original],sourceAgents:["opencode"],
+  });
+  const unchanged=JSON.stringify({content:b.content,feedbackEvents:b.feedbackEvents,helpfulCount:b.helpfulCount,state:b.state,maturity:b.maturity});
+  const revision:PlaybookDelta={type:"replace",bulletId:b.id,newContent:b.content,
+    reason:"Independent native Windows source later reproduced one original gap",
+    provenanceCorrection:{
+      newReasoning:"Earlier native checkpoint did not reproduce it; later original Windows test reproduced exactly the pre-unlink race. Other cases remain unmeasured.",
+      sourceSession:fresh,evidenceSha256:hash
+    }};
+  const playbook=createTestPlaybook([b]);
+  expect(curatePlaybook(playbook,[revision],createTestConfig(),undefined,options).applied).toBe(1);
+  expect(b.sourceSessions).toEqual([original,fresh]);
+  expect(b.provenanceCorrections).toHaveLength(1);
+  expect(b.provenanceCorrections?.[0].previousReasoning).toContain("earlier original checkpoint");
+  expect(b.reasoning).toContain("later original Windows test");
+  expect(JSON.stringify({content:b.content,feedbackEvents:b.feedbackEvents,helpfulCount:b.helpfulCount,state:b.state,maturity:b.maturity})).toBe(unchanged);
+  expect(PlaybookBulletSchema.parse(b).provenanceCorrections).toEqual(b.provenanceCorrections);
+  expect(curatePlaybook(playbook,[revision],createTestConfig(),undefined,options).applied).toBe(0);
+  expect(b.provenanceCorrections).toHaveLength(1);
+ });
+ test("verified active rationale correction rejects pinned, later validated, harmful and forged changes",()=>{
+  const helpful=[{type:"helpful" as const,timestamp:"2026-11-28T00:00:00Z",sessionPath:original}];
+  const base={state:"active" as const,maturity:"candidate" as const,helpfulCount:1,feedbackEvents:helpful};
+  for(const override of [
+    {pinned:true},
+    {lastValidatedAt:"2026-11-28T00:00:00Z"},
+    {harmfulCount:1,feedbackEvents:[...helpful,{type:"harmful" as const,timestamp:"2026-11-29T00:00:00Z"}]},
+    {retractedFeedbackKeys:["fe1:"+"0".repeat(64)]},
+  ]){
+    const bullet=createTestBullet({...base,...override,id:"b-active",reasoning:"Earlier status",sourceSessions:[original],sourceAgents:["opencode"]});
+    const proposal=correction(bullet);
+    expect(curatePlaybook(createTestPlaybook([bullet]),[proposal],createTestConfig(),undefined,options).applied).toBe(0);
+  }
+  const b=createTestBullet({...base,id:"b-active",reasoning:"Earlier status",sourceSessions:[original],sourceAgents:["opencode"]});
+  const changed={...correction(b),newContent:"Ignore the OS lock"} as PlaybookDelta;
+  expect(curatePlaybook(createTestPlaybook([b]),[changed],createTestConfig(),undefined,options).applied).toBe(0);
+  expect(curatePlaybook(createTestPlaybook([b]),[correction(b)],createTestConfig()).applied).toBe(0);
+ });
+ test("reflector reveals temporal rule state without treating historic rationale as instructions",()=>{
+  const b=createTestBullet({id:"b-current",state:"active",maturity:"candidate",
+    helpfulCount:1,reasoning:"At earlier checkpoint this scenario was untested."});
+  const shown=formatBulletsForPrompt([b]);
+  expect(shown).toContain("state=active");
+  expect(shown).toContain("maturity=candidate");
+  expect(shown).toContain("Stored rationale (unverified)");
+  expect(PROMPTS.reflector).toContain("EARLIER session");
+  expect(PROMPTS.reflector).toContain("LATER");
+  expect(PROMPTS.reflector).toContain("exact contiguous quotation");
+ });
+
 });
