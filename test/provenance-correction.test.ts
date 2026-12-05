@@ -154,7 +154,7 @@ describe("source-qualified draft provenance correction",()=>{
     }},
     "Original read-only engineering session cites b-current456 and reports a new test. "+quote);
   expect(prompts).toHaveLength(3);
-  const shown=(p:string)=>p.split("<existing_playbook>\\n")[1]!.split("</existing_playbook>")[0]!;
+  const shown=(p:string)=>p.split("<existing_playbook>\n")[1]!.split("</existing_playbook>")[0]!;
   expect(shown(prompts[0]!)).toContain("b-current456");
   expect(shown(prompts[0]!)).not.toContain("b-archive123");
   expect(shown(prompts[1]!)).toContain("b-archive123");
