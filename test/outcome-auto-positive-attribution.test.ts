@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import fs from "node:fs/promises";
-import { applyOutcomeFeedback, scoreImplicitFeedback, type OutcomeRecord } from "../src/outcome.js";
+import { applyOutcomeFeedback, loadOutcomes, recordOutcome, scoreImplicitFeedback, type OutcomeRecord } from "../src/outcome.js";
 import { loadPlaybook, savePlaybook } from "../src/playbook.js";
 import { createTestBullet, createTestConfig, createTestPlaybook } from "./helpers/factories.js";
 import { withTempCassHome } from "./helpers/temp.js";
@@ -27,6 +27,30 @@ describe("automatic shown-only success cannot manufacture positive rule credit",
       sessionId: "native-task", outcome: "failure", rulesUsed: ["b-shown"],
       autoGraded: false,
     })?.type).toBe("harmful");
+  });
+
+  it("retains original automatic session outcome and exposure evidence for future reflection", async () => {
+    await withTempCassHome(async env => {
+      const cfg = createTestConfig({ playbookPath: env.playbookPath });
+      await savePlaybook(createTestPlaybook([createTestBullet({ id: "b-shown" })]), cfg.playbookPath);
+      const before = await fs.readFile(cfg.playbookPath, "utf8");
+      const input = {
+        sessionId: "original-native-session-1",
+        outcome: "success" as const,
+        rulesUsed: ["b-shown"],
+        autoGraded: true,
+        workspace: env.home,
+        transcriptEvidence: [{ ruleId: "b-shown", recordKeys: [`te1:${"c".repeat(64)}`] }],
+      };
+      const saved = await recordOutcome(input, cfg);
+      const stored = await loadOutcomes(cfg, 10, env.home);
+      expect(stored).toHaveLength(1);
+      expect(stored[0]?.id).toBe(saved.id);
+      expect(stored[0]?.autoGraded).toBe(true);
+      expect(stored[0]?.transcriptEvidence).toEqual(input.transcriptEvidence);
+      expect((await applyOutcomeFeedback(stored, cfg)).applied).toBe(0);
+      expect(await fs.readFile(cfg.playbookPath, "utf8")).toBe(before);
+    });
   });
 
   it("records no fabricated positive vote on a real playbook while explicit feedback still works", async () => {
