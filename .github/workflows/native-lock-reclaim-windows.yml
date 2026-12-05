@@ -43,3 +43,38 @@ jobs:
           --timeout 120000
       - name: Typecheck
         run: bun run typecheck
+  frozen-original-baseline-diagnostic:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8fcf228917d8747a93f5eb86e1c6c964b6a18bdb
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - name: Original deps
+        run: bun install --frozen-lockfile
+      - name: Audit pre-existing eight-suite Windows baseline, allow historical RED
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $log=Join-Path $env:RUNNER_TEMP 'original-eight-suite.stdout'
+          $err=Join-Path $env:RUNNER_TEMP 'original-eight-suite.stderr'
+          $args=@('test','test/lock.test.ts','test/cost.test.ts','test/reflect.test.ts','test/reflect-private-home.test.ts','test/reflect-provenance.test.ts','test/provenance-correction.test.ts','test/context-command.test.ts','test/serve-command.test.ts','--timeout','120000')
+          $proc=Start-Process -FilePath (Get-Command bun).Source -ArgumentList $args -Wait -PassThru -NoNewWindow -RedirectStandardOutput $log -RedirectStandardError $err
+          $combined=[IO.File]::ReadAllText($log)+[IO.File]::ReadAllText($err)
+          $pass=[regex]::Matches($combined,'(?m)^\s*\d+ pass\s*$')
+          $fail=[regex]::Matches($combined,'(?m)^\s*\d+ fail\s*$')
+          Write-Output "FROZEN_BASELINE_EXIT=$($proc.ExitCode)"
+          Write-Output "FROZEN_BASELINE_PASS_LINES=$($pass.Count) FAIL_LINES=$($fail.Count)"
+          $combined -split "\r?\n" | Where-Object {$_ -match '(?i)^.*\(fail\)|\d+ pass|\d+ fail|Ran \d+ tests'} | ForEach-Object {Write-Output $_}
+          if($proc.ExitCode -ne 0){Write-Warning 'Historical original regression is RED; this diagnostic does not grant candidate acceptance'}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cass-frozen-original-eight-file-baseline
+          path: ${{ runner.temp }}/original-eight-suite.*
+          if-no-files-found: warn
+          retention-days: 14
