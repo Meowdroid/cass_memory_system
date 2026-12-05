@@ -142,6 +142,58 @@ exit 0
 `;
   }
 
+  // A configured cassPath is an explicit executable path, so return a real
+  // Windows-native .cmd implementation rather than a non-executable sh file.
+  if (process.platform === "win32" && name === "cass") {
+    const echoText = (value: unknown) => String(value ?? "")
+      .split(/\r?\n/)
+      .map(line => "echo " + (line || ".")
+        .replace(/\^/g, "^^")
+        .replace(/%/g, "%%")
+        .replace(/&/g, "^&")
+        .replace(/\|/g, "^|")
+        .replace(/</g, "^<")
+        .replace(/>/g, "^>"))
+      .join("\r\n");
+    let body: string;
+    if (looksLikeLegacy) {
+      const opts = outputs as LegacyCassStubOptions;
+      const code = opts.exitCode ?? 0;
+      const stdout = {
+        search: opts.search ?? '[{"source_path":"/sessions/s1.jsonl","line_number":1,"agent":"stub","snippet":"hello","score":0.9}]',
+        export: opts.export ?? "# Session transcript",
+        expand: opts.expand ?? "context lines",
+        timeline: opts.timeline ?? '{"groups":[{"date":"2025-01-01","sessions":[{"path":"/sessions/s1.jsonl","agent":"stub"}]}]}',
+      };
+      body = [
+        '@echo off', 'setlocal DisableDelayedExpansion',
+        'if /I "%~1"=="--version" exit /b 0',
+        'if /I "%~1"=="health" exit /b ' + (opts.healthExit ?? code),
+        'if /I "%~1"=="index" exit /b ' + (opts.indexExit ?? code),
+        ...Object.keys(stdout).map(cmd => 'if /I "%~1"=="' + cmd + '" goto ' + cmd),
+        'exit /b ' + code,
+        ...Object.entries(stdout).flatMap(([cmd, value]) =>
+          [':' + cmd, echoText(value), 'exit /b ' + code]),
+      ].join("\r\n") + "\r\n";
+    } else if (typeof outputs === "number") {
+      body = '@echo off\r\n' + echoText(outputOrName) + '\r\nexit /b ' + outputs + '\r\n';
+    } else if (outputs && typeof outputs === "object") {
+      const entries = Object.entries(outputs);
+      body = [
+        '@echo off', 'setlocal DisableDelayedExpansion',
+        ...entries.map(([cmd]) => 'if /I "%~1"=="' + cmd + '" goto ' + cmd),
+        'echo []', 'exit /b 0',
+        ...entries.flatMap(([cmd, value]) =>
+          [':' + cmd, echoText(value), 'exit /b 0']),
+      ].join("\r\n") + "\r\n";
+    } else {
+      body = '@echo off\r\n' + echoText(outputs) + '\r\nexit /b 0\r\n';
+    }
+    const nativeStub = path.join(dir, "cass.cmd");
+    await writeFile(nativeStub, body);
+    return nativeStub;
+  }
+
   // A POSIX '#!/bin/sh' file named 'ssh' cannot be invoked on Windows.
   // Exercise remote-memory subprocess behavior with a real native cmd stub.
   // Do not change production process spawning or silently skip remote checks.
