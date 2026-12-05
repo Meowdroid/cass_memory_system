@@ -1,0 +1,32 @@
+name: Native CASS automatic shown-rule harm attribution
+on:
+  push:
+    branches: [experiment/auto-feedback-shown-not-used-20261205]
+    paths:
+      - '.github/workflows/native-cass-auto-harm-attribution.yml'
+      - 'test/outcome-shown-rule-harm.test.ts'
+      - 'test/outcome.test.ts'
+      - 'src/outcome.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - run: bun install --frozen-lockfile
+      - name: Frozen original auto-rule contamination regression and original outcome suite
+        run: bun test test/outcome-shown-rule-harm.test.ts test/outcome.test.ts --timeout 120000
+      - name: TypeScript strict
+        run: bun run typecheck
