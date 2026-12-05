@@ -1040,11 +1040,23 @@ export async function fileExists(filePath: string): Promise<boolean> {
  */
 export async function resolveGitRoot(cwd?: string): Promise<string | null> {
   try {
-    const { stdout } = await execAsync(
-      "git rev-parse --show-toplevel",
-      cwd ? { cwd: expandPath(cwd) } : {},
+    const workingDirectory = path.resolve(expandPath(cwd?.trim() ? cwd : process.cwd()));
+    // Git for Windows can expand an 8.3 short home path (RUNNER~1) while Bun
+    // and fs.realpathSync still expose that short spelling. Reusing Git's
+    // absolute --show-toplevel breaks workspace scope and repo-local recall.
+    const { stdout: topLevel } = await execAsync(
+      "git rev-parse --show-toplevel", { cwd: workingDirectory },
     );
-    return stdout.trim() || null;
+    if (!topLevel.trim()) return null;
+    // --show-cdup supplies only relative '..' segments inside the real repo.
+    // Resolve those against the caller's own path spelling so a linked checkout,
+    // CLI client, and repo-local memory all agree on the same identity.
+    const { stdout: gitCdup } = await execAsync(
+      "git rev-parse --show-cdup", { cwd: workingDirectory },
+    );
+    const up = gitCdup.trim();
+    if (up && !/^(?:\.\.[\\/])*(?:\.\.)?$/.test(up)) return null;
+    return path.resolve(workingDirectory, up || ".");
   } catch {
     return null;
   }

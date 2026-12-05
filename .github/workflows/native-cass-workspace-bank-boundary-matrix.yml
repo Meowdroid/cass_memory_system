@@ -1,0 +1,37 @@
+name: Native CASS Git alias and private bank boundary matrix
+on:
+  push:
+    branches: [opencode-native-memory]
+    paths:
+      - '.github/workflows/native-cass-workspace-bank-boundary-matrix.yml'
+      - 'src/utils.ts'
+      - 'src/config.ts'
+      - 'src/workspace.ts'
+      - 'test/windows-workspace-alias.test.ts'
+      - 'test/reflect-private-home.test.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - name: Install frozen dependencies
+        run: bun install --frozen-lockfile
+      - name: Native caller-visible workspace identity and bank boundary
+        run: bun test test/windows-workspace-alias.test.ts test/reflect-private-home.test.ts test/context-command.test.ts --timeout 120000
+      - name: Prove native MCP project-scope fail-closed isolation
+        run: bun test test/serve-command.test.ts --test-name-pattern "MCP untrusted workspace limits" --timeout 120000
+      - name: TypeScript
+        run: bun run typecheck
