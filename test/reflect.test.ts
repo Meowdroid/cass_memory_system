@@ -215,7 +215,7 @@ describe("reflectOnSession", () => {
     const rules = prompts[0]!.split("<existing_playbook>\n")[1]!.split("\n</existing_playbook>")[0]!;
     expect(rules.length).toBeLessThanOrEqual(20_000);
     expect(rules).toContain(`[${cited.id}] ○ ${cited.content}`);
-    expect(rules).toContain(`[${relevant.id}] ○ ${relevant.content} (0+ / 0-; scope=workspace:/repo/db)`);
+    expect(rules).toContain(`[${relevant.id}] ○ ${relevant.content} (0+ / 0-; state=draft; maturity=candidate; scope=workspace:/repo/db)`);
     expect(rules).not.toContain(tooLong.id);
     const entries = rules.split("\n").filter(line => line.startsWith("- ["));
     expect(entries.length).toBeLessThan(bullets.length);
