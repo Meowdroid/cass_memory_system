@@ -130,8 +130,8 @@ describe("source-qualified draft provenance correction",()=>{
     prioritizeSourceCorrections:true,maxReflectorIterations:2
   }),{generateObject:async <T>(opts:any)=>{
     prompts.push(opts.prompt);
-    return {object:prompts.length===1?{deltas:[]}:
-      {deltas:[{type:"add",bullet:{content:"Report exact OS lock tests and exit status",category:"testing"}}]} as T};
+    return {object:(prompts.length===1?{deltas:[]}:
+      {deltas:[{type:"add",bullet:{content:"Report exact OS lock tests and exit status",category:"testing"}}]}) as T};
   }},quote);
   expect(prompts).toHaveLength(2);
   expect(out.deltas).toHaveLength(1);

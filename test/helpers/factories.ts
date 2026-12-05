@@ -52,6 +52,7 @@ export function createTestConfig(overrides: Partial<Config> = {}): Config {
     diaryMaxInputChars: 50_000,
     diaryMiddleScanChars: 8_000,
     reflectorSourceMaxChars: 20_000,
+    prioritizeSourceCorrections: false,
     cliSubprocessCwd: DEFAULT_CLI_SUBPROCESS_CWD,
     dedupSimilarityThreshold: 0.85,
     semanticDedupThreshold: 0.75,
