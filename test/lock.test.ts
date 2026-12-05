@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { withLock } from "../src/lock.js";
+import { getActiveLocks, releaseAllLocks, withLock } from "../src/lock.js";
 import { withTempDir } from "./helpers/index.js";
 
 // =============================================================================
@@ -331,6 +331,43 @@ describe("withLock - Lock Contention", () => {
           // Ignore
         }
       }
+    });
+  });
+});
+
+// =============================================================================
+// withLock - Owner identity fence (PID is not an ownership token)
+// =============================================================================
+describe("withLock - Owner identity fence", () => {
+  it("never removes another owner with same PID on normal release", async () => {
+    await withTempDir("lock-foreign-owner", async (tempDir) => {
+      const targetPath = join(tempDir, "target");
+      const lockPath = `${targetPath}.lock.d`;
+      const foreignOwner = "new-independent-owner-same-pid";
+      await withLock(targetPath, async () => {
+        // Simulate a replaced lock directory whose process is the same.
+        // The PID is not a unique generation of ownership.
+        await writeFile(join(lockPath, "owner"), foreignOwner);
+        expect(await readFile(join(lockPath, "pid"), "utf8")).toBe(process.pid.toString());
+      });
+      expect(await readFile(join(lockPath, "owner"), "utf8")).toBe(foreignOwner);
+      expect(getActiveLocks()).not.toContain(lockPath);
+    });
+  });
+
+  it("shutdown releaseAllLocks must not delete a different owner with same PID", async () => {
+    await withTempDir("lock-foreign-shutdown", async (tempDir) => {
+      const targetPath = join(tempDir, "target");
+      const lockPath = `${targetPath}.lock.d`;
+      const foreignOwner = "independent-owner-generation";
+      await withLock(targetPath, async () => {
+        await writeFile(join(lockPath, "owner"), foreignOwner);
+        // A graceful shutdown cleanup must not delete a lock now owned by
+        // another generation, even if both report the same process PID.
+        expect(await releaseAllLocks()).toBe(0);
+        expect(await readFile(join(lockPath, "owner"), "utf8")).toBe(foreignOwner);
+      });
+      expect(await readFile(join(lockPath, "owner"), "utf8")).toBe(foreignOwner);
     });
   });
 });
