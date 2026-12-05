@@ -1,0 +1,65 @@
+name: Native CASS Windows original workspace evidence diagnostics
+on:
+  push:
+    branches: [experiment/native-windows-workspace-20261205]
+    paths:
+      - '.github/workflows/native-windows-workspace-diagnostics.yml'
+      - 'src/utils.ts'
+      - 'src/workspace.ts'
+      - 'src/commands/context.ts'
+      - 'src/playbook.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - name: Use frozen dependency lock
+        run: bun install --frozen-lockfile
+      - name: Native Windows Git and filesystem identity
+        shell: pwsh
+        run: |
+          bun -e '
+          import fs from "node:fs";
+          import os from "node:os";
+          import path from "node:path";
+          import { execFileSync } from "node:child_process";
+          import { resolveGitRoot, resolveRepoDir } from "./src/utils.ts";
+          import { canonicalWorkspacePath, normalizeWorkspacePath, resolveProjectRoot, workspaceMatches } from "./src/workspace.ts";
+          const repo=fs.mkdtempSync(path.join(os.tmpdir(),"cass-ws-native-"));
+          const run=(...args)=>execFileSync("git",args,{cwd:repo,encoding:"utf8"}).trim();
+          try {
+            run("init");
+            run("config","user.email","test@example.invalid");
+            run("config","user.name","NativeTest");
+            fs.writeFileSync(path.join(repo,".gitkeep"),"");
+            run("add",".gitkeep");
+            run("commit","-m","base");
+            const dotted=path.join(repo,".cass");
+            fs.mkdirSync(dotted);
+            const root=await resolveGitRoot(repo);
+            const dir=await resolveRepoDir(repo);
+            const cRoot=canonicalWorkspacePath(repo);
+            const pRoot=resolveProjectRoot(repo);
+            const real=fs.realpathSync(repo);
+            console.log("NATIVE_GIT_IDENTITY",JSON.stringify({platform:process.platform,repo,tmpdir:os.tmpdir(),real,root,dir,cRoot,pRoot,workspaceMatches:workspaceMatches(root,repo),repoDirFound:fs.existsSync(dir),gitOutput:run("rev-parse","--show-toplevel"),canonicalSame:(cRoot===real),rootSame:(root===real)}));
+          } finally { fs.rmSync(repo,{recursive:true,force:true}); }
+          '
+      - name: Original focused source-scoped regression, fail closed diagnostics
+        shell: pwsh
+        run: |
+          $log=Join-Path $env:RUNNER_TEMP 'workspace-fail-original.log'
+          $err=Join-Path $env:RUNNER_TEMP 'workspace-fail-original.stderr'
+          $p=Start-Process -FilePath (Get-Command bun).Source -ArgumentList @('test','test/context-command.test.ts','test/serve-command.test.ts','--timeout','120000') -Wait -PassThru -RedirectStandardOutput $log -RedirectStandardError $err -NoNewWindow
+          $lines=[IO.File]::ReadAllText($log)+[IO.File]::ReadAllText($err)
+          Write-Output "ORIGINAL_FOCUSED_EXIT=$($p.ExitCode)"
+          $lines -split "`r?`n" | Where-Object {$_ -match '(?i)\(fail\)|\d+ pass|\d+ fail|Ran \d+ tests|Expected:|Received:|error:'} | Select-Object -Last 95 | ForEach-Object { Write-Output $_ }
+          if($p.ExitCode -eq 0){throw "Original frozen known Windows failures unexpectedly passed; cannot attribute new changes"}
