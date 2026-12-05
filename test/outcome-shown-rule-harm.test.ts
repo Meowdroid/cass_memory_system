@@ -1,5 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { scoreImplicitFeedback } from "../src/outcome.js";
+import fs from "node:fs/promises";
+import { applyOutcomeFeedback, scoreImplicitFeedback, type OutcomeRecord } from "../src/outcome.js";
+import { loadPlaybook, savePlaybook } from "../src/playbook.js";
+import { createTestBullet, createTestConfig, createTestPlaybook } from "./helpers/factories.js";
+import { withTempCassHome } from "./helpers/temp.js";
 
 describe("Native learning cannot blame a rule merely shown in a failed task", () => {
   it("refuses implicit harmful feedback for one displayed rule on actual failure", () => {
@@ -53,5 +57,40 @@ describe("Native learning cannot blame a rule merely shown in a failed task", ()
       rulesUsed: ["b-one"],
       autoGraded: true,
     })?.type).toBe("helpful");
+  });
+});
+
+describe("Durable native negative feedback must be explicitly attributed", () => {
+  it("preserves the playbook for an automatically shown failed rule while manual review still records harm", async () => {
+    await withTempCassHome(async (env) => {
+      const cfg = createTestConfig({ playbookPath: env.playbookPath });
+      await savePlaybook(createTestPlaybook([createTestBullet({ id: "b-shown" })]), cfg.playbookPath);
+      const before = await fs.readFile(cfg.playbookPath, "utf8");
+
+      const outcome: OutcomeRecord = {
+        sessionId: "failed-original-native-task",
+        outcome: "failure",
+        rulesUsed: ["b-shown"],
+        autoGraded: true,
+        workspace: env.home,
+        recordedAt: "2026-12-05T19:30:00.000Z",
+        path: env.playbookPath,
+      };
+      expect(await applyOutcomeFeedback(outcome, cfg, env.home)).toEqual({
+        applied: 0,
+        missing: [],
+      });
+      expect(await fs.readFile(cfg.playbookPath, "utf8")).toBe(before);
+
+      const reviewed: OutcomeRecord = {
+        ...outcome,
+        autoGraded: undefined,
+        sessionId: "confirmed-harmful-rule-reviewed",
+      };
+      expect((await applyOutcomeFeedback(reviewed, cfg, env.home)).applied).toBe(1);
+      const bullet = (await loadPlaybook(cfg.playbookPath)).bullets[0];
+      expect(bullet.harmfulCount).toBe(1);
+      expect(bullet.helpfulCount).toBe(0);
+    });
   });
 });
