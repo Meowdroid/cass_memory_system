@@ -14,7 +14,10 @@ interface Fixture {
 
 try {
   const fixture: Fixture = JSON.parse(readFileSync(process.execPath + ".json", "utf8"));
-  const subcommand = process.argv[1] ?? "";
+  // Bun --compile preserves its executable entrypoint at argv[1] on some
+  // Windows runtimes; find the first supported CASS subcommand after argv[0].
+  const allowed = new Set(["--version", "health", "index", "search", "export", "expand", "timeline"]);
+  const subcommand = process.argv.slice(1).find(arg => allowed.has(arg)) ?? "";
   if (subcommand === "--version") process.exit(0);
   if (subcommand === "health") process.exit(fixture.healthExit);
   if (subcommand === "index") process.exit(fixture.indexExit);
