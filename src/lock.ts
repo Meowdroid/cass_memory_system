@@ -121,22 +121,31 @@ async function tryRemoveStaleLock(
 
     try {
       const pidRaw = await fs.readFile(`${lockPath}/pid`, "utf-8");
-      const pid = Number.parseInt(pidRaw.trim(), 10);
+      const pidText = pidRaw.trim();
+      // Number.parseInt accepts malformed values like "99999garbage" and
+      // "0". An unverifiable PID is not permission to remove a live lock.
+      if (!/^[1-9]\d*$/.test(pidText)) {
+        warn(`[lock] Stale lock PID is invalid; preserving unknown owner: ${lockPath}`);
+        return false;
+      }
+      const pid = Number(pidText);
+      if (!Number.isSafeInteger(pid)) {
+        warn(`[lock] Stale lock PID is out of range; preserving unknown owner: ${lockPath}`);
+        return false;
+      }
       // If the PID appears to still be running, treat the lock as active even if
       // the heartbeat didn't update (e.g., debugger pause, OS sleep, or event-loop stalls).
       if (pidIsRunning(pid)) return false;
 
-      if (await safeRemoveLockDir(lockPath, { expectedPid: pidRaw.trim() })) {
+      if (await safeRemoveLockDir(lockPath, { expectedPid: pidText })) {
         warn(`[lock] Removed stale lock: ${lockPath}`);
         return true;
       }
       return false;
     } catch {
-      // If the PID file is missing/corrupt, fall back to staleness-only cleanup.
-      if (await safeRemoveLockDir(lockPath)) {
-        warn(`[lock] Removed stale lock (missing/corrupt PID): ${lockPath}`);
-        return true;
-      }
+      // A missing/unreadable PID does not prove the owner is dead. Never
+      // take a stale mtime as permission to remove an unidentified owner.
+      warn(`[lock] Stale lock PID unreadable; preserving unknown owner: ${lockPath}`);
       return false;
     }
   } catch {
