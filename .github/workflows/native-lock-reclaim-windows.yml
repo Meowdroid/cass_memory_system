@@ -1,7 +1,7 @@
 name: Native CASS fail-closed abandoned lock identity
 on:
   push:
-    branches: [experiment/native-lock-reclaim-20261205]
+    branches: [experiment/native-lock-reclaim-20261205, opencode-native-memory]
     paths:
       - '.github/workflows/native-lock-reclaim-windows.yml'
       - 'src/lock.ts'
@@ -28,5 +28,18 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Native lock recovery suite
         run: bun test test/lock.test.ts --timeout 15000
+      - name: Original Windows memory and storage regression suites
+        if: matrix.os == 'windows-latest'
+        run: >-
+          bun test
+          test/lock.test.ts
+          test/cost.test.ts
+          test/reflect.test.ts
+          test/reflect-private-home.test.ts
+          test/reflect-provenance.test.ts
+          test/provenance-correction.test.ts
+          test/context-command.test.ts
+          test/serve-command.test.ts
+          --timeout 120000
       - name: Typecheck
         run: bun run typecheck
