@@ -376,6 +376,37 @@ describe("withLock - Owner identity fence", () => {
 // withLock - Stale Lock Detection
 // =============================================================================
 describe("withLock - Stale Lock Detection", () => {
+  it("refuses a stale directory with no PID instead of stealing a live generation", async () => {
+    await withTempDir("lock-unknown-owner", async (tempDir) => {
+      const target = join(tempDir, "state");
+      const lock = `${target}.lock.d`;
+      await mkdir(lock);
+      await writeFile(join(lock, "owner"), "unknown-active-generation");
+      const old = new Date(Date.now() - 45_000);
+      const { utimes } = await import("node:fs/promises");
+      await utimes(lock, old, old);
+      await expect(withLock(target, async () => "UNSAFE", { retries: 2, delay: 5 }))
+        .rejects.toThrow(/Could not acquire lock/);
+      expect(await readFile(join(lock, "owner"), "utf8")).toBe("unknown-active-generation");
+    });
+  });
+
+  it("refuses corrupt stale PID metadata instead of deleting an unverifiable owner", async () => {
+    await withTempDir("lock-corrupt-pid", async (tempDir) => {
+      const target = join(tempDir, "state");
+      const lock = `${target}.lock.d`;
+      await mkdir(lock);
+      await writeFile(join(lock, "owner"), "unknown-active-generation");
+      await writeFile(join(lock, "pid"), "invalid-or-unknown");
+      const old = new Date(Date.now() - 45_000);
+      const { utimes } = await import("node:fs/promises");
+      await utimes(lock, old, old);
+      await expect(withLock(target, async () => "UNSAFE", { retries: 2, delay: 5 }))
+        .rejects.toThrow(/Could not acquire lock/);
+      expect(await readFile(join(lock, "owner"), "utf8")).toBe("unknown-active-generation");
+    });
+  });
+
   it("removes stale lock directories (> 30s old)", async () => {
     await withTempDir("lock-stale", async (tempDir) => {
       const targetPath = join(tempDir, "test.txt");
