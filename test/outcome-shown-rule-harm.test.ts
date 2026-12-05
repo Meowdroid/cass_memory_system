@@ -53,12 +53,17 @@ describe("Native learning cannot blame a rule merely shown in a failed task", ()
     })?.type).toBe("harmful");
   });
 
-  it("retains helpful auto-outcome signal separately from negative causality safety", () => {
+  it("does not falsely credit displayed rules after automatic success", () => {
     expect(scoreImplicitFeedback({
       sessionId: "automatic-success",
       outcome: "success",
       rulesUsed: ["b-one"],
       autoGraded: true,
+    })).toBeNull();
+    expect(scoreImplicitFeedback({
+      sessionId: "explicit-accepted-rule",
+      outcome: "success",
+      rulesUsed: ["b-one"],
     })?.type).toBe("helpful");
   });
 });
