@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { applyOutcomeFeedback, loadOutcomes, persistOutcomeRecord, prepareOutcome, type OutcomeRecord } from "../src/outcome.js";
 import { loadPlaybook, savePlaybook } from "../src/playbook.js";
+import { canonicalStoragePath } from "../src/utils.js";
 import type { TranscriptRuleEvidence } from "../src/types.js";
 import { createTestBullet, createTestConfig, createTestPlaybook } from "./helpers/factories.js";
 import { withTempCassHome } from "./helpers/temp.js";
@@ -691,7 +692,7 @@ describe("ambiguous outcome rule IDs", () => {
         }, config));
       }
       const acquired: string[] = [];
-      const targetLocks = new Set(targets.map(target => `${target}.lock.d`));
+      const targetLocks = new Set(targets.map(target => `${canonicalStoragePath(target)}.lock.d`));
       const realMkdir = fs.mkdir.bind(fs);
       const mkdirSpy = spyOn(fs, "mkdir").mockImplementation(((...args: Parameters<typeof fs.mkdir>) => {
         if (targetLocks.has(String(args[0]))) acquired.push(String(args[0]));
@@ -702,7 +703,7 @@ describe("ambiguous outcome rule IDs", () => {
       } finally {
         mkdirSpy.mockRestore();
       }
-      expect(acquired).toEqual(targets.sort().map(target => `${target}.lock.d`));
+      expect(acquired).toEqual(targets.map(canonicalStoragePath).sort().map(target => `${target}.lock.d`));
     });
   });
 
@@ -803,7 +804,7 @@ describe("automatic transcript evidence consumption", () => {
       let flushes = 0;
       const openSpy = spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
         const handle = await originalOpen(...args);
-        if (String(args[0]) === config.playbookPath) {
+        if (String(args[0]) === canonicalStoragePath(config.playbookPath)) {
           const sync = handle.sync.bind(handle);
           const syncSpy = spyOn(handle, "sync").mockImplementation(async () => {
             flushes++;
