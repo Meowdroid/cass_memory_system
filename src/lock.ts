@@ -29,15 +29,9 @@ export async function releaseAllLocks(): Promise<number> {
   let released = 0;
   for (const [lockPath, meta] of activeLocks) {
     try {
-      const removedByOwner = await safeRemoveLockDir(lockPath, { expectedOwner: meta.owner });
-      if (removedByOwner) {
-        released++;
-        continue;
-      }
-
-      // Fall back to PID verification for older/corrupt lock dirs.
-      const removedByPid = await safeRemoveLockDir(lockPath, { expectedPid: meta.pid });
-      if (removedByPid) released++;
+      // The UUID is the lock generation. A PID can be reused and is not an
+      // ownership fence: if the UUID differs or is missing, leave the lock.
+      if (await safeRemoveLockDir(lockPath, { expectedOwner: meta.owner })) released++;
     } catch {
       // Best effort - continue with other locks
     }
@@ -234,13 +228,17 @@ export async function withLock<T>(
     // Track this lock for graceful shutdown cleanup
     activeLocks.set(lockPath, { owner, pid });
 
-    // Write metadata inside (best effort, doesn't affect lock validity)
+    // Refuse to run under a lock that cannot prove its owner generation.
+    // Missing PID/owner metadata used to be silently accepted, leaving a
+    // live directory vulnerable to later unqualified cleanup.
     try {
       await fs.writeFile(`${lockPath}/pid`, pid);
-    } catch {}
-    try {
       await fs.writeFile(`${lockPath}/owner`, owner);
-    } catch {}
+    } catch (err) {
+      activeLocks.delete(lockPath);
+      await fs.rm(lockPath, { recursive: true, force: true }).catch(() => {});
+      throw err;
+    }
 
     // Start heartbeat to keep lock fresh during long operations
     const heartbeat = setInterval(async () => {
@@ -268,15 +266,10 @@ export async function withLock<T>(
       // Remove from tracking before releasing
       activeLocks.delete(lockPath);
 
-      // Safety check: only delete if we still own the lock directory.
-      // This prevents deleting a lock that was stolen by another process due to stale cleanup.
+      // Refuse to remove an independently acquired generation, even when
+      // it reports the same PID as this lock. Only the original UUID qualifies.
       if (!(await safeRemoveLockDir(lockPath, { expectedOwner: owner }))) {
-        // Fall back to PID check for older lock dirs that might not have an owner marker.
-        const removed = await safeRemoveLockDir(lockPath, { expectedPid: pid });
-        if (!removed) {
-          // Leave the directory; stale/abandoned cleanup will handle it later.
-          warn(`[lock] Could not verify lock ownership; leaving lock dir: ${lockPath}`);
-        }
+        warn(`[lock] Could not verify lock ownership; leaving lock dir: ${lockPath}`);
       }
     }
   }
