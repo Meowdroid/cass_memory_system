@@ -87,11 +87,11 @@ export interface OutcomeInput {
    * True when `rulesUsed` was harvested automatically — i.e. it is the set of
    * rules that `cm context` *injected/showed* in the transcript (or was
    * back-filled from the context log), NOT a list the agent deliberately cited.
-   * A shown rule cannot be assumed to have *caused* anything, so auto-graded
-   * outcomes are held to a stricter attribution policy in
-   * `scoreImplicitFeedback` (see #56). Manual `cm outcome` / MCP `cm_outcome`
-   * calls leave this unset, so explicit user-provided rule lists are graded
-   * normally.
+   * A shown rule cannot be assumed to have *caused* either success
+   * or failure. Automatic outcomes remain durable session observations but
+   * never increment a playbook rule's helpful/harmful feedback counters.
+   * Manual `cm outcome` / MCP `cm_outcome` calls may explicitly attribute
+   * a result to selected rules.
    */
   autoGraded?: boolean;
   /**
@@ -148,11 +148,11 @@ const MAX_OUTCOME_FEEDBACK_TARGETS = 64;
  *    session can no longer flip dozens of rules to harmful — it abstains
  *    instead (neutral / no-op grading).
  *
- * 2. Any automatically harvested `rulesUsed` set consists of rules *shown*
- *    in the transcript, not an independently verified record that a particular
- *    directive caused the result. Even one shown rule cannot be blamed for
- *    a failed task. Keep explicit manual feedback eligible for negative scores;
- *    recorded auto-outcome events can be reviewed separately.
+ * 2. Automatically harvested rule lists prove exposure only. They cannot
+ *    justify either positive reinforcement or negative blame. Keep the
+ *    automatic original session/outcome record for later evidence-based
+ *    reflection, but do not write any rule-level helpful/harmful votes.
+ *    Manual feedback still allows intentional, explicit rule attribution.
  */
 const HARM_OVERRIDE_MARGIN = 1.0;
 
@@ -161,6 +161,12 @@ export function scoreImplicitFeedback(signals: OutcomeInput): {
   decayedValue: number;
   context: string;
 } | null {
+  // Session-level success is not rule-level causality. Transcript evidence
+  // currently establishes that a rule was displayed, not that it was used.
+  // This is intentionally symmetric: automatic successes AND failures abstain.
+  // The original outcome can still be recorded, replayed and reflected on.
+  if (signals.autoGraded === true) return null;
+
   let helpfulScore = 0;
   let harmfulScore = 0;
   const reasons: string[] = [];
@@ -220,14 +226,9 @@ export function scoreImplicitFeedback(signals: OutcomeInput): {
 
   if (helpfulFinal === 0 && harmfulFinal === 0) return null;
 
-  // --- Harm-attribution policy (#56) ---
+  // --- Explicit (non-automatic) harm-attribution policy (#56) ---
   //
-  // A transcript's displayed rules are not causal citations, regardless of
-  // how many were shown. A failed native task that consulted one unrelated rule
-  // must not silently add harmful feedback to that rule. Explicit manual
-  // outcomes remain eligible for deliberate negative attribution.
-  const isShownOnlyAutoGraded = signals.autoGraded === true;
-
+  // Only explicitly attributed/manual outcomes reach this scoring branch.
   // Harm is only warranted when EITHER the primary outcome is an explicit
   // `failure`, OR the negative evidence dominates the positive evidence by a
   // full clear-signal's margin. A `mixed`/`partial`/`success` session with only
@@ -235,7 +236,6 @@ export function scoreImplicitFeedback(signals: OutcomeInput): {
   // must not condemn the rules it merely displayed. The `- 1e-9` tolerance
   // keeps the margin robust against floating-point accumulation.
   const harmJustified =
-    !isShownOnlyAutoGraded &&
     (signals.outcome === "failure"
       ? harmfulFinal >= helpfulFinal
       : harmfulFinal - helpfulFinal >= HARM_OVERRIDE_MARGIN - 1e-9);
