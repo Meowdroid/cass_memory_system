@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -184,6 +185,14 @@ exit 0
       indexExit: legacy?.indexExit ?? originalExit,
       outputs: fakeOutputs,
     }));
+    const probe = spawnSync(nativeStub, ["--version"], {
+      stdio: "pipe", timeout: 2500, encoding: "utf8",
+    });
+    if (probe.error || probe.status !== 0) {
+      throw new Error("Native CASS test executable --version contract failed: "
+        + JSON.stringify({ status: probe.status, error: String(probe.error ?? ""),
+          stderr: String(probe.stderr ?? ""), stdout: String(probe.stdout ?? "") }));
+    }
     return nativeStub;
   }
 
