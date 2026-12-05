@@ -1,0 +1,31 @@
+name: Native CASS cross-platform remote SSH history test
+on:
+  push:
+    branches: [experiment/windows-native-ssh-stub-20261205]
+    paths:
+      - 'test/helpers/temp.ts'
+      - 'test/serve-command.test.ts'
+      - '.github/workflows/native-cass-ssh-history-windows.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  remote:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - run: bun install --frozen-lockfile
+      - name: Native SSH mock executable and real memory_search route
+        run: bun test test/serve-command.test.ts --timeout 120000
+      - name: Static type contract
+        run: bun run typecheck
