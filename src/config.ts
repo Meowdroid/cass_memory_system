@@ -1,5 +1,6 @@
 import path from "node:path";
 import fs from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import yaml from "yaml";
 import {
   assertInputLimits,
@@ -618,22 +619,35 @@ export async function assertIsolatedReflectStorage(config: Config): Promise<void
   const selectedHome = process.env.CASS_MEMORY_HOME;
   if (!selectedHome?.trim()) return;
 
-  const root = await fs.realpath(path.resolve(expandPath(selectedHome)));
+  const root = realpathSync.native(path.resolve(expandPath(selectedHome)));
   const normalize = (value: string): string =>
     process.platform === "win32" ? value.toLowerCase() : value;
+
+  // Bun's ordinary fs.realpath may preserve an 8.3 alias (RUNNER~1) while
+  // the configured playbook was canonicalized via a long Win32 username.
+  // Native realpath normalizes both spellings and still resolves symlinks.
+  // For not-yet-created files, resolve the nearest existing parent natively.
+  const nativeStoragePath = (selected: string): string => {
+    let current = path.resolve(expandPath(selected));
+    const missing: string[] = [];
+    for (;;) {
+      try {
+        return path.join(realpathSync.native(current), ...missing);
+      } catch (error: any) {
+        if (error?.code !== "ENOENT") throw error;
+        const parent = path.dirname(current);
+        if (parent === current) throw error;
+        missing.unshift(path.basename(current));
+        current = parent;
+      }
+    }
+  };
 
   const guard = async (field: string, selected: string): Promise<string> => {
     if (typeof selected !== "string" || !selected.trim()) {
       throw new Error(`Native reflect ${field} is missing under CASS_MEMORY_HOME`);
     }
-    const file = path.resolve(expandPath(selected));
-    let target: string;
-    try {
-      target = await fs.realpath(file);
-    } catch (error: any) {
-      if (error?.code !== "ENOENT") throw error;
-      target = canonicalStoragePath(file);
-    }
+    const target = nativeStoragePath(selected);
     const relative = path.relative(normalize(root), normalize(target));
     if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
       throw new Error(`Native reflect ${field} points outside CASS_MEMORY_HOME; refusing to modify another bank`);
