@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -46,6 +46,27 @@ type LegacyCassStubOptions = {
   expand?: string;
   timeline?: string;
 };
+
+let nativeCassExecutablePromise: Promise<string> | undefined;
+
+async function compiledWindowsCassFixture(): Promise<string> {
+  if (!nativeCassExecutablePromise) {
+    nativeCassExecutablePromise = (async () => {
+      const directory = await mkdtemp(path.join(tmpdir(), "cass-native-test-exe-"));
+      const executable = path.join(directory, "cass.exe");
+      const source = path.join(import.meta.dir, "native-cass-executable.ts");
+      const built = Bun.spawnSync([process.execPath, "build", "--compile", source, "--outfile", executable], {
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      if (built.exitCode !== 0) {
+        throw new Error("Native Windows CASS test compilation failed: " + built.stderr.toString());
+      }
+      return executable;
+    })();
+  }
+  return nativeCassExecutablePromise;
+}
 
 export async function makeCassStub(
   dir: string,
@@ -142,55 +163,27 @@ exit 0
 `;
   }
 
-  // A configured cassPath is an explicit executable path, so return a real
-  // Windows-native .cmd implementation rather than a non-executable sh file.
+  // Node execFile requires a native .exe rather than a shell .cmd or sh
+  // script. The test-only binary reads per-case JSON beside its executable.
   if (process.platform === "win32" && name === "cass") {
-    const echoText = (value: unknown) => String(value ?? "")
-      .split(/\r?\n/)
-      .map(line => "echo " + (line || ".")
-        .replace(/\^/g, "^^")
-        .replace(/%/g, "%%")
-        .replace(/&/g, "^&")
-        .replace(/\|/g, "^|")
-        .replace(/</g, "^<")
-        .replace(/>/g, "^>"))
-      .join("\r\n");
-    let body: string;
-    if (looksLikeLegacy) {
-      const opts = outputs as LegacyCassStubOptions;
-      const code = opts.exitCode ?? 0;
-      const stdout = {
-        search: opts.search ?? '[{"source_path":"/sessions/s1.jsonl","line_number":1,"agent":"stub","snippet":"hello","score":0.9}]',
-        export: opts.export ?? "# Session transcript",
-        expand: opts.expand ?? "context lines",
-        timeline: opts.timeline ?? '{"groups":[{"date":"2025-01-01","sessions":[{"path":"/sessions/s1.jsonl","agent":"stub"}]}]}',
-      };
-      body = [
-        '@echo off', 'setlocal DisableDelayedExpansion',
-        'if /I "%~1"=="--version" exit /b 0',
-        'if /I "%~1"=="health" exit /b ' + (opts.healthExit ?? code),
-        'if /I "%~1"=="index" exit /b ' + (opts.indexExit ?? code),
-        ...Object.keys(stdout).map(cmd => 'if /I "%~1"=="' + cmd + '" goto ' + cmd),
-        'exit /b ' + code,
-        ...Object.entries(stdout).flatMap(([cmd, value]) =>
-          [':' + cmd, echoText(value), 'exit /b ' + code]),
-      ].join("\r\n") + "\r\n";
-    } else if (typeof outputs === "number") {
-      body = '@echo off\r\n' + echoText(outputOrName) + '\r\nexit /b ' + outputs + '\r\n';
-    } else if (outputs && typeof outputs === "object") {
-      const entries = Object.entries(outputs);
-      body = [
-        '@echo off', 'setlocal DisableDelayedExpansion',
-        ...entries.map(([cmd]) => 'if /I "%~1"=="' + cmd + '" goto ' + cmd),
-        'echo []', 'exit /b 0',
-        ...entries.flatMap(([cmd, value]) =>
-          [':' + cmd, echoText(value), 'exit /b 0']),
-      ].join("\r\n") + "\r\n";
-    } else {
-      body = '@echo off\r\n' + echoText(outputs) + '\r\nexit /b 0\r\n';
-    }
-    const nativeStub = path.join(dir, "cass.cmd");
-    await writeFile(nativeStub, body);
+    const originalExit = typeof outputs === "number" ? outputs
+      : looksLikeLegacy ? (outputs as LegacyCassStubOptions).exitCode ?? 0 : 0;
+    const legacy = looksLikeLegacy ? (outputs as LegacyCassStubOptions) : null;
+    const fakeOutputs = legacy ? {
+      search: legacy.search ?? '[{"source_path":"/sessions/s1.jsonl","line_number":1,"agent":"stub","snippet":"hello","score":0.9}]',
+      export: legacy.export ?? "# Session transcript",
+      expand: legacy.expand ?? "context lines",
+      timeline: legacy.timeline ?? '{"groups":[{"date":"2025-01-01","sessions":[{"path":"/sessions/s1.jsonl","agent":"stub"}]}]}',
+    } : typeof outputs === "number" ? { search: String(outputOrName ?? "") }
+      : outputs && typeof outputs === "object" ? outputs : { search: String(outputs ?? "") };
+    const nativeStub = path.join(dir, "cass.exe");
+    await copyFile(await compiledWindowsCassFixture(), nativeStub);
+    await writeFile(nativeStub + ".json", JSON.stringify({
+      exitCode: originalExit,
+      healthExit: legacy?.healthExit ?? originalExit,
+      indexExit: legacy?.indexExit ?? originalExit,
+      outputs: fakeOutputs,
+    }));
     return nativeStub;
   }
 
