@@ -1,0 +1,31 @@
+name: Native CASS original Windows tracking baseline diagnostic
+on:
+  push:
+    branches: [experiment/cass-tracking-original-windows-baseline-20261206]
+    paths:
+      - '.github/workflows/native-cass-tracking-original-windows-baseline.yml'
+permissions:
+  contents: read
+jobs:
+  unchanged:
+    runs-on: windows-latest
+    timeout-minutes: 13
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - run: bun install --frozen-lockfile
+      - name: Freeze unmodified original source and report inherited tracking failures
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object src/tracking.ts)" = "2eec37bbc00c1a674952482609e0ab6f088a2290"
+          set +e
+          bun test test/tracking.test.ts > original-win-tracking.log 2>&1
+          result=$?
+          set -e
+          cat original-win-tracking.log
+          grep -E '\([f]ail\)|[0-9]+ pass|[0-9]+ fail|[0-9]+ skip' original-win-tracking.log || true
+          echo "ORIGINAL_WINDOWS_TRACKING_BASELINE_EXIT=$result"
+          test "$result" -ne 0
