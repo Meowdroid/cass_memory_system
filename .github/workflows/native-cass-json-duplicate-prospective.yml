@@ -1,0 +1,41 @@
+name: Prospective native CASS original duplicate JSON outcome RED
+on:
+  push:
+    branches: [experiment/cass-outcome-json-ambiguity-prospective-20261206]
+    paths:
+      - '.github/workflows/native-cass-json-duplicate-prospective.yml'
+      - 'test/outcome-json-duplicate-hidden-oracle.test.ts'
+      - 'src/outcome.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  original:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - run: bun install --frozen-lockfile
+      - name: Frozen original source must reject 5 oracle scenarios, normal control passes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object src/outcome.ts)" = "664d995efd0caa8d094dda92c0759210ed66ef2c"
+          set +e
+          bun test test/outcome-json-duplicate-hidden-oracle.test.ts --timeout 120000 > original.log 2>&1
+          rc=$?
+          set -e
+          cat original.log
+          test "$rc" -ne 0
+          grep -Eq '[[:space:]]5 fail' original.log
+          grep -Eq '[[:space:]]1 pass' original.log
+          echo "FROZEN_NATIVE_CASS_ORIGINAL_AMBIGUOUS_JSON_5_RED_VALID_CONTROL_1_GREEN"
