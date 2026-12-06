@@ -572,7 +572,7 @@ export class ProcessedLog {
             // and rejects duplicates; JSON.parse above still owns strict JSON
             // syntax and final value types. Never reinterpret ambiguous source
             // ownership or pending work as a valid replay event.
-            const syntax = yaml.parseDocument(line, { uniqueKeys: true, maxAliasCount: 0 });
+            const syntax = yaml.parseDocument(line, { uniqueKeys: true });
             if (syntax.errors.length > 0) {
               throw new PendingOutcomeRecoveryError("Processed log contains ambiguous or malformed JSON object fields");
             }
