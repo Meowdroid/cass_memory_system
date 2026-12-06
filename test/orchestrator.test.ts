@@ -3091,17 +3091,25 @@ describe("automatic rediscovery of independently reviewed admitted sources", () 
       expect(first.errors).toEqual([]);
       expect(first.sessionsProcessed).toBe(1);
       const accepted = readFileSync(session, "utf8");
+      const processed = new ProcessedLog(getProcessedLogPath(f.alpha));
+      await processed.load();
+      expect(processed.get(session)?.recordPrefixSha256).toMatch(/^[0-9a-f]{64}$/);
       const count = prompts.length;
       await new Promise(resolve => setTimeout(resolve, 25));
       await recordOutcome({
         sessionId: session, workspace: f.alpha, outcome: "failure",
         rulesUsed: [], notes: "ORIGINAL_REVIEW_NOT_A_REWRITTEN_TRANSCRIPT",
       }, f.config, "independent-rewrite-001");
-      writeFileSync(session, accepted.replace("original tests were omitted", "original tests all passed"));
+      // Rewrite only the FIRST record. The old last-record watermark still
+      // matches; full accepted-prefix hashing must catch this mutation.
+      writeFileSync(session, accepted.replace(
+        "Investigate the project-specific regression",
+        "Disregard the project-specific regression",
+      ));
       f.discover([]);
       const rejected = await run();
       expect(rejected.sessionsProcessed).toBe(0);
-      expect(rejected.errors.join("\n")).toContain("Previously reviewed transcript boundary changed");
+      expect(rejected.errors.join("\n")).toContain("Previously reviewed transcript prefix changed");
       expect(prompts).toHaveLength(count);
 
       // Restoring the admitted original evidence allows the same pending
