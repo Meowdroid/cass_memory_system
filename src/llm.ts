@@ -1809,12 +1809,12 @@ ${truncateForContext(earlier.map((text) => `- ${text}`).join("\n"), { maxChars: 
         `errorCount: ${reviewedOutcome.errorCount ?? "unknown"}`,
         `hadRetries: ${reviewedOutcome.hadRetries ?? "unknown"}`,
         `notes: ${sanitize(reviewedOutcome.notes ?? "", getSanitizeConfig(config)).slice(0, 1000)}`,
-      ].join("\\n")
+      ].join("\n")
     : "";
   const quotedReview = reviewSummary
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const reviewedOutcomeNote = quotedReview
-    ? `\\n<reviewed_outcome>\\n${quotedReview}\\n</reviewed_outcome>\\n`
+    ? `\n<reviewed_outcome>\n${quotedReview}\n</reviewed_outcome>\n`
     : "";
 
   const prompt = fillPrompt(PROMPTS.reflector, {
