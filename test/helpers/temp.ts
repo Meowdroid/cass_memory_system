@@ -49,6 +49,7 @@ type LegacyCassStubOptions = {
 };
 
 let nativeCassExecutablePromise: Promise<string> | undefined;
+let nativeCassPrewarmPromise: Promise<void> | undefined;
 
 async function compiledWindowsCassFixture(): Promise<string> {
   if (!nativeCassExecutablePromise) {
@@ -220,6 +221,43 @@ exit 0
   await writeFile(stubPath, scriptContent);
   await chmod(stubPath, 0o755);
   return stubPath;
+}
+
+/** Compile and probe the shared Windows CASS test executable before timed tests run. */
+export async function prewarmNativeCassFixture(): Promise<void> {
+  if (process.platform !== "win32") return;
+  nativeCassPrewarmPromise ??= (async () => {
+    const executable = await compiledWindowsCassFixture();
+    await writeFile(executable + ".json", JSON.stringify({
+      exitCode: 0, healthExit: 0, indexExit: 0,
+      outputs: { search: "[]", timeline: '{"groups":{}}', export: "# Session transcript" },
+    }));
+    const probeEnv = { ...process.env };
+    delete probeEnv.CASS_TEST_FIXTURE_PATH;
+    const probe = spawnSync(executable, ["--version"], {
+      stdio: "pipe", timeout: 2500, encoding: "utf8", env: probeEnv,
+    });
+    if (probe.error || probe.status !== 0) {
+      throw new Error("Native CASS test executable --version contract failed: "
+        + JSON.stringify({ status: probe.status, error: String(probe.error ?? ""),
+          stderr: String(probe.stderr ?? ""), stdout: String(probe.stdout ?? "") }));
+    }
+  })();
+  await nativeCassPrewarmPromise;
+}
+
+/** Reuse the warmed executable while keeping synthetic results isolated per fixture home. */
+export async function makeSharedNativeCassStub(
+  dir: string,
+  outputs: Record<string, string>,
+): Promise<{ cassPath: string; fixturePath: string }> {
+  if (process.platform !== "win32") throw new Error("Shared native CASS fixture is Windows-only");
+  const cassPath = await compiledWindowsCassFixture();
+  const fixturePath = path.join(dir, "cass-fixture.json");
+  await writeFile(fixturePath, JSON.stringify({
+    exitCode: 0, healthExit: 0, indexExit: 0, outputs,
+  }));
+  return { cassPath, fixturePath };
 }
 
 /**

@@ -7,7 +7,7 @@
  * - Setting `config.validationEnabled=false` to bypass validator/evidence calls
  * - Pointing `config.cassPath` at a non-existent binary so `cassExport` uses fallback parsing
  */
-import { describe, expect, spyOn, test } from "bun:test";
+import { beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -27,7 +27,10 @@ import type { Config, PlaybookBullet, PlaybookDelta, ProcessedEntry } from "../s
 import { expandPath, jaccardSimilarity, now } from "../src/utils.js";
 import { createBullet, createTestConfig, createTestFeedbackEvent, createTestPlaybook } from "./helpers/factories.js";
 import { type LlmShimConfig, withLlmShim } from "./helpers/llm-shim.js";
-import { cleanupEnvironment, createIsolatedEnvironment, makeCassStub, type TestEnv } from "./helpers/temp.js";
+import {
+  cleanupEnvironment, createIsolatedEnvironment, makeCassStub, makeSharedNativeCassStub,
+  prewarmNativeCassFixture, type TestEnv,
+} from "./helpers/temp.js";
 
 async function withEnv<T>(
   overrides: Record<string, string | undefined>,
@@ -1824,6 +1827,9 @@ describe("orchestrateReflection bounded growth (#101)", () => {
 });
 
 describe("orchestrateReflection incomplete session safety (#99)", () => {
+  beforeAll(async () => {
+    await prewarmNativeCassFixture();
+  });
   for (const dryRun of [false, true]) {
     test(`retains later-pass proposals without applying or grading them${dryRun ? " in dry-run" : ""}`, async () => {
       await withIsolatedHome(async env => {
@@ -3016,7 +3022,9 @@ interface WorkspaceReflectionFixture {
   run: (reflector?: LlmShimConfig["reflector"], options?: Omit<ReflectionOptions, "io">) => Promise<Awaited<ReturnType<typeof orchestrateReflection>>>;
 }
 
-async function withWorkspaceReflection(check: (fixture: WorkspaceReflectionFixture) => Promise<void>): Promise<void> {
+async function withWorkspaceReflection(
+  check: (fixture: WorkspaceReflectionFixture) => Promise<void>,
+): Promise<void> {
   await withIsolatedHome(async env => {
     const alpha = path.join(env.home, "alpha");
     const beta = path.join(env.home, "beta");
@@ -3033,13 +3041,24 @@ async function withWorkspaceReflection(check: (fixture: WorkspaceReflectionFixtu
     }
     writeFileSync(env.playbookPath, yaml.stringify(createTestPlaybook([])));
     const timelinePath = path.join(env.home, "timeline.json");
-    const cassPath = path.join(env.home, "cass-fixture.ts");
-    writeFileSync(cassPath, `#!${process.execPath}\nconst command = process.argv[2];
+    const windowsCassStub = process.platform === "win32";
+    const sharedNativeFixture = windowsCassStub
+      ? await makeSharedNativeCassStub(env.home, {
+        search: "[]", timeline: JSON.stringify({ groups: {} }), export: "# Session transcript",
+      })
+      : undefined;
+    const cassPath = sharedNativeFixture?.cassPath
+      ?? (windowsCassStub
+        ? await makeCassStub(env.home, { search: "[]", timeline: JSON.stringify({ groups: {} }) })
+        : path.join(env.home, "cass-fixture.ts"));
+    if (!windowsCassStub) {
+      writeFileSync(cassPath, `#!${process.execPath}\nconst command = process.argv[2];
 if (command === "timeline") console.log(await Bun.file(${JSON.stringify(timelinePath)}).text());
 else if (command === "search") console.log("[]");
 else process.exit(1);
 `);
-    chmodSync(cassPath, 0o755);
+      chmodSync(cassPath, 0o755);
+    }
     const config = createTestConfig({
       playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath,
       validationEnabled: false, semanticSearchEnabled: false,
@@ -3057,26 +3076,44 @@ else process.exit(1);
       return sessionPath;
     };
     const discover = (sessions: Array<{ path: string; workspace?: string }>) => {
-      writeFileSync(timelinePath, JSON.stringify({ groups: {
+      const timeline = JSON.stringify({ groups: {
         [now().slice(0, 10)]: sessions.map(entry => ({
           source_path: entry.path, workspace: entry.workspace, agent: "claude_code",
           message_count: 2, started_at: now(), ended_at: now(),
         })),
-      } }));
+      } });
+      if (windowsCassStub) {
+        const fixturePath = sharedNativeFixture?.fixturePath ?? `${cassPath}.json`;
+        const fixture = JSON.parse(readFileSync(fixturePath, "utf8"));
+        fixture.outputs.timeline = timeline;
+        writeFileSync(fixturePath, JSON.stringify(fixture));
+      } else {
+        writeFileSync(timelinePath, timeline);
+      }
     };
     discover([]);
+    // This suite already changes process cwd/env and runs serially; bind its
+    // native stub to this fixture's private sidecar for each awaited call.
     const run: WorkspaceReflectionFixture["run"] = async (reflector = { deltas: [] }, options = {}) =>
-      withEnv({ CASS_MEMORY_LLM: "none", CASS_PATH: undefined }, () =>
-        orchestrateReflection(config, { maxSessions: 20, ...options, io: {
+      withEnv({
+        CASS_MEMORY_LLM: "none", CASS_PATH: undefined,
+        CASS_TEST_FIXTURE_PATH: sharedNativeFixture?.fixturePath,
+      }, async () => {
+        return await orchestrateReflection(config, { maxSessions: 20, ...options, io: {
           generateObject: async <T>(request: any) => ({
             object: (typeof reflector === "function" ? reflector(request.prompt, request) : reflector) as T,
           }),
-        } }));
+        } });
+      });
     await check({ env, config, alpha, beta, alphaPath, betaPath, session, discover, run });
   });
 }
 
 describe("automatic rediscovery of independently reviewed admitted sources", () => {
+  beforeAll(async () => {
+    await prewarmNativeCassFixture();
+  });
+
   test("rejects a replaced accepted transcript before rereflecting the late outcome", async () => {
     await withWorkspaceReflection(async f => {
       const session = f.session("guard-original-source", f.alpha,
@@ -3137,6 +3174,7 @@ describe("automatic rediscovery of independently reviewed admitted sources", () 
       const first = await run();
       expect(first.errors).toEqual([]);
       expect(first.sessionsProcessed).toBe(1);
+      const originalBytes = readFileSync(session, "utf8");
       expect((await run()).sessionsProcessed).toBe(0);
       const initialCount = prompts.length;
 
@@ -3167,16 +3205,122 @@ describe("automatic rediscovery of independently reviewed admitted sources", () 
       const corrected = await run();
       expect(corrected.errors).toEqual([]);
       expect(corrected.sessionsProcessed).toBe(1);
+      expect(readFileSync(session, "utf8")).toBe(originalBytes);
       expect(prompts.slice(initialCount).join("\n")).toContain("INDEPENDENT_ORIGINAL_TESTS_FAILED");
       expect(prompts.slice(initialCount).join("\n")).not.toContain("AUTO_GUESS_DO_NOT_REOPEN");
+      const processed = new ProcessedLog(getProcessedLogPath(f.alpha));
+      await processed.load();
+      const accepted = processed.get(session)!;
+      expect(accepted.recordCount).toBe(2);
+      expect(accepted.status).not.toBe("failed");
       const repeat = await run();
       expect(repeat.errors).toEqual([]);
       expect(repeat.sessionsProcessed).toBe(0);
+      const afterRepeat = new ProcessedLog(getProcessedLogPath(f.alpha));
+      await afterRepeat.load();
+      expect(afterRepeat.get(session)).toEqual(accepted);
+    });
+  });
+
+  test("reloads the prefix watermark and retries a failed aged-out late review once", async () => {
+    await withWorkspaceReflection(async f => {
+      const session = f.session("retry-late-review", f.alpha,
+        "The original test command failed on the archived migration.");
+      f.discover([{ path: session, workspace: f.alpha }]);
+      const sourceBytes = readFileSync(session, "utf8");
+      const first = await f.run({ deltas: [] }, { workspace: f.alpha });
+      expect(first.errors).toEqual([]);
+      expect(first.sessionsProcessed).toBe(1);
+      const initialLog = new ProcessedLog(getProcessedLogPath(f.alpha));
+      await initialLog.load();
+      expect(initialLog.get(session)?.recordPrefixSha256).toMatch(/^[0-9a-f]{64}$/);
+
+      await new Promise(resolve => setTimeout(resolve, 25));
+      await recordOutcome({
+        sessionId: session, workspace: f.alpha, outcome: "failure",
+        rulesUsed: [], hadRetries: true, notes: "RETRYABLE_ORIGINAL_TEST_FAILURE",
+      }, f.config, "retry-late-review-001");
+      f.discover([]);
+      const failed = await f.run(() => { throw new Error("temporary reviewer failure"); }, { workspace: f.alpha });
+      expect(failed.sessionsProcessed).toBe(0);
+      expect(failed.errors.join("\n")).toContain("temporary reviewer failure");
+      expect(readFileSync(session, "utf8")).toBe(sourceBytes);
+
+      // A fresh ProcessedLog instance models process restart after the failed attempt.
+      const reloaded = new ProcessedLog(getProcessedLogPath(f.alpha));
+      await reloaded.load();
+      expect(reloaded.get(session)).toMatchObject({ status: "failed", recordCount: 2 });
+      expect(reloaded.get(session)?.recordPrefixSha256).toMatch(/^[0-9a-f]{64}$/);
+
+      const retryPrompts: string[] = [];
+      const retried = await f.run((prompt: string) => {
+        retryPrompts.push(prompt);
+        return { deltas: [] };
+      }, { workspace: f.alpha });
+      expect(retried.errors).toEqual([]);
+      expect(retried.sessionsProcessed).toBe(1);
+      expect(retryPrompts.join("\n")).toContain("RETRYABLE_ORIGINAL_TEST_FAILURE");
+      expect(readFileSync(session, "utf8")).toBe(sourceBytes);
+      const committed = new ProcessedLog(getProcessedLogPath(f.alpha));
+      await committed.load();
+      expect(committed.get(session)).toMatchObject({ recordCount: 2 });
+      expect(committed.get(session)?.status).not.toBe("failed");
+      const promptsAfterSuccess = retryPrompts.length;
+      const again = await f.run((prompt: string) => {
+        retryPrompts.push(prompt);
+        return { deltas: [] };
+      }, { workspace: f.alpha });
+      expect(again.errors).toEqual([]);
+      expect(again.sessionsProcessed).toBe(0);
+      expect(retryPrompts).toHaveLength(promptsAfterSuccess);
+    });
+  });
+
+  test("does not apply a current-workspace late review to a foreign source", async () => {
+    await withWorkspaceReflection(async f => {
+      const session = f.session("foreign-late-review", f.beta,
+        "The beta project has an unrelated deployment regression.");
+      f.discover([{ path: session, workspace: f.beta }]);
+      const first = await f.run({ deltas: [] });
+      expect(first.errors).toEqual([]);
+      expect(first.sessionsProcessed).toBe(1);
+      const ledgerBefore = new ProcessedLog(getProcessedLogPath());
+      await ledgerBefore.load();
+      const acceptedBefore = structuredClone(ledgerBefore.get(session));
+      expect(acceptedBefore).toBeDefined();
+      const sourceBefore = readFileSync(session, "utf8");
+      const playbookBefore = readFileSync(f.env.playbookPath, "utf8");
+      const diaryBefore = readdirSync(f.env.diaryDir).sort();
+
+      await new Promise(resolve => setTimeout(resolve, 25));
+      await recordOutcome({
+        sessionId: session, workspace: f.alpha, outcome: "failure",
+        rulesUsed: [], notes: "ALPHA_REVIEW_MUST_NOT_CROSS_INTO_BETA",
+      }, f.config, "foreign-workspace-review-001");
+      f.discover([]);
+      let llmCalls = 0;
+      const rejected = await f.run(() => {
+        llmCalls++;
+        return { deltas: [] };
+      });
+      expect(rejected.sessionsProcessed).toBe(0);
+      expect(rejected.errors.join("\n")).toContain("Late review workspace does not match");
+      expect(llmCalls).toBe(0);
+      expect(readFileSync(session, "utf8")).toBe(sourceBefore);
+      expect(readFileSync(f.env.playbookPath, "utf8")).toBe(playbookBefore);
+      expect(readdirSync(f.env.diaryDir).sort()).toEqual(diaryBefore);
+      const ledgerAfter = new ProcessedLog(getProcessedLogPath());
+      await ledgerAfter.load();
+      expect(ledgerAfter.get(session)).toEqual(acceptedBefore);
     });
   });
 });
 
 describe("orchestrateReflection session workspace ownership", () => {
+  beforeAll(async () => {
+    await prewarmNativeCassFixture();
+  });
+
   test("carries recorded and indexed agent identity through diaries, new rules and reinforcement", async () => {
     await withWorkspaceReflection(async f => {
       const explicit = f.session("archived-rollout", f.beta, "Validated the release binaries and the migration suite.");
@@ -4252,6 +4396,10 @@ async function withQueuedAutoOutcome(
 }
 
 describe("orchestrateReflection durable outcome recovery", () => {
+  beforeAll(async () => {
+    await prewarmNativeCassFixture();
+  });
+
   test("discovers an already-stranded legacy envelope from another workspace and retries it without a journal", async () => {
     await withIsolatedHome(async (env) => {
       const original = createTestPlaybook([createBullet({
@@ -4261,7 +4409,11 @@ describe("orchestrateReflection durable outcome recovery", () => {
       original.metadata.totalReflections = 1;
       original.metadata.totalSessionsProcessed = 1;
       writeFileSync(env.playbookPath, yaml.stringify(original));
-      const cassPath = await makeCassStub(env.home, { timeline: '{"groups":[]}', search: "[]" });
+      const nativeFixture = process.platform === "win32"
+        ? await makeSharedNativeCassStub(env.home, { timeline: '{"groups":[]}', search: "[]" })
+        : undefined;
+      const cassPath = nativeFixture?.cassPath
+        ?? await makeCassStub(env.home, { timeline: '{"groups":[]}', search: "[]" });
       const config = createTestConfig({
         playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath,
         validationEnabled: false, semanticSearchEnabled: false,
@@ -4291,7 +4443,7 @@ describe("orchestrateReflection durable outcome recovery", () => {
       expect(existsSync(reflectionCommitPendingPath(env.playbookPath))).toBe(false);
       expect(existsSync(registryPath)).toBe(false);
       let providerCalls = 0;
-      await withEnv({ CASS_MEMORY_LLM: "none" }, async () => {
+      await withEnv({ CASS_MEMORY_LLM: "none", CASS_TEST_FIXTURE_PATH: nativeFixture?.fixturePath }, async () => {
         await withLlmShim({ reflector: () => { providerCalls++; throw new Error("No session may be regenerated"); } }, async io => {
           const preview = await orchestrateReflection(config, { workspace: beta, dryRun: true, io });
           expect(preview.errors).toEqual([]);

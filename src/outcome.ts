@@ -3,7 +3,6 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import yaml from "yaml";
 import { formatSessionRecords } from "./cass.js";
 import { getSanitizeConfig, loadConfig, resolvePlaybookStoragePath } from "./config.js";
 import { withLock } from "./lock.js";
@@ -360,9 +359,61 @@ function outcomeIdentity(record: OutcomeRecord): string {
 
 /** A replay or retry must never reinterpret persisted owner/identity fields. */
 function assertUnambiguousOutcomeJson(line: string): void {
-  if (yaml.parseDocument(line, { uniqueKeys: true }).errors.length > 0) {
-    throw new Error("Outcome log contains ambiguous duplicate JSON object fields");
-  }
+  // JSON.parse has already validated the record at each call site. Walk its
+  // tokens here because JSON.parse intentionally keeps only the last value
+  // for a repeated key, while YAML's JSON-compatible parser applies YAML
+  // scalar rules that reject some otherwise valid JSON strings.
+  let offset = 0;
+  const skipWhitespace = () => {
+    while (/\s/.test(line[offset] ?? "")) offset++;
+  };
+  const readString = (): string => {
+    const start = offset++;
+    while (offset < line.length) {
+      const char = line[offset++]!;
+      if (char === "\\") { offset++; continue; }
+      if (char === '"') break;
+    }
+    return JSON.parse(line.slice(start, offset)) as string;
+  };
+  const readValue = (): void => {
+    skipWhitespace();
+    const char = line[offset];
+    if (char === '"') { readString(); return; }
+    if (char === "{") {
+      offset++;
+      skipWhitespace();
+      if (line[offset] === "}") { offset++; return; }
+      const keys = new Set<string>();
+      while (offset < line.length) {
+        skipWhitespace();
+        const key = readString();
+        if (keys.has(key)) throw new Error("Outcome log contains ambiguous duplicate JSON object fields");
+        keys.add(key);
+        skipWhitespace();
+        offset++; // colon; the JSON.parse call site already validated it
+        readValue();
+        skipWhitespace();
+        if (line[offset] === "}") { offset++; return; }
+        offset++; // comma
+      }
+      return;
+    }
+    if (char === "[") {
+      offset++;
+      skipWhitespace();
+      if (line[offset] === "]") { offset++; return; }
+      while (offset < line.length) {
+        readValue();
+        skipWhitespace();
+        if (line[offset] === "]") { offset++; return; }
+        offset++; // comma
+      }
+      return;
+    }
+    while (offset < line.length && !/[\s,}\]]/.test(line[offset]!)) offset++;
+  };
+  readValue();
 }
 
 /** Persist the same prepared event at most once, even after an uncertain write. */

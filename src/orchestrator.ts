@@ -587,6 +587,7 @@ export async function orchestrateReflection(
     };
 
     const newlyReviewedSessions = new Set<string>();
+    const reviewWorkspaceBySession = new Map<string, string>();
     if (!options.session) {
       // The ordinary discovery classifier only notices transcript growth.
       // A newer independent outcome can correct an ALREADY admitted session
@@ -610,6 +611,7 @@ export async function orchestrateReflection(
           const reviewed = Date.parse(review.recordedAt);
           if (Number.isFinite(checkpoint) && Number.isFinite(reviewed) && reviewed > checkpoint) {
             newlyReviewedSessions.add(originalPath);
+            reviewWorkspaceBySession.set(originalPath, normalizeWorkspacePath(review.workspace));
           }
         }
       } catch (error) {
@@ -706,12 +708,14 @@ export async function orchestrateReflection(
       if (earlier && earlier.status !== "failed" && Number.isFinite(reviewedAfter)) {
         try {
           const previousReviews = await loadOutcomes(config, 50, configWorkspace, sessionPath);
-          if (previousReviews.some(record =>
+            const independentReview = previousReviews.find(record =>
             record.autoGraded !== true
             && record.sessionId === sessionPath
-            && record.workspace === configWorkspace
-            && Date.parse(record.recordedAt) > reviewedAfter)) {
+              && record.workspace === configWorkspace
+              && Date.parse(record.recordedAt) > reviewedAfter);
+            if (independentReview) {
             newlyReviewedSessions.add(sessionPath);
+              reviewWorkspaceBySession.set(sessionPath, normalizeWorkspacePath(independentReview.workspace!));
           }
         } catch (error) {
           // A temporarily directory-shaped outcome target is an existing
@@ -820,6 +824,20 @@ export async function orchestrateReflection(
         const fileWorkspace = fileMetadata.workspace;
         const exportedWorkspace = openCodeSource?.workspace ?? (records ? extractSessionWorkspace(records) : undefined);
         const sessionWorkspace = fileWorkspace ?? exportedWorkspace ?? discovered?.workspace;
+        const selectedReviewWorkspace = reviewWorkspaceBySession.get(sessionPath);
+        if (newlyReviewedSessions.has(sessionPath)) {
+          const sourceWorkspaces = [fileWorkspace, exportedWorkspace, discovered?.workspace]
+            .filter((workspace): workspace is string => !!workspace?.trim());
+          if (!selectedReviewWorkspace || sourceWorkspaces.length === 0 ||
+              sourceWorkspaces.some(workspace =>
+                !workspaceMatches(selectedReviewWorkspace, workspace) ||
+                !workspaceMatches(workspace, selectedReviewWorkspace))) {
+            const reason = "Late review workspace does not match the original session workspace";
+            errors.push(`${sessionPath}: ${reason}`);
+            options.onProgress?.({ phase: "session_skip", index: i + 1, totalSessions: unprocessed.length, sessionPath, reason });
+            continue;
+          }
+        }
         // Discovery can be stale. Check again before refreshing an old
         // watermark, sending a diary to a provider, or attributing feedback.
         const outside = options.workspace && [fileWorkspace, exportedWorkspace, discovered?.workspace]

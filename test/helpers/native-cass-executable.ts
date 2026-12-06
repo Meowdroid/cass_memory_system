@@ -13,7 +13,8 @@ interface Fixture {
 }
 
 try {
-  const fixture: Fixture = JSON.parse(readFileSync(process.execPath + ".json", "utf8"));
+  const fixturePath = process.env.CASS_TEST_FIXTURE_PATH || process.execPath + ".json";
+  const fixture: Fixture = JSON.parse(readFileSync(fixturePath, "utf8"));
   // Bun --compile preserves its executable entrypoint at argv[1] on some
   // Windows runtimes; find the first supported CASS subcommand after argv[0].
   const allowed = new Set(["--version", "health", "index", "search", "export", "expand", "timeline"]);
