@@ -18,7 +18,7 @@ import * as diaryModule from "../src/diary.js";
 import { withLock } from "../src/lock.js";
 import type { LLMIO } from "../src/llm.js";
 import { orchestrateReflection, type ReflectionOptions } from "../src/orchestrator.js";
-import { prepareOutcome } from "../src/outcome.js";
+import { prepareOutcome, recordOutcome } from "../src/outcome.js";
 import { archiveRetiredPlaybook, loadPlaybook, repairPlaybookEmbeddings } from "../src/playbook.js";
 import { pendingOutcomeRegistryPath, reflectionCommitPendingPath } from "../src/reflection-commit.js";
 import { slugifyProjectDir, tagCmSubprocessPrompt } from "../src/subprocess-tag.js";
@@ -3075,6 +3075,56 @@ else process.exit(1);
     await check({ env, config, alpha, beta, alphaPath, betaPath, session, discover, run });
   });
 }
+
+describe("automatic rediscovery of independently reviewed admitted sources", () => {
+  test("late review reopens once without counting auto-grades or foreign sessions", async () => {
+    await withWorkspaceReflection(async f => {
+      const session = f.session("reviewed-late", f.alpha,
+        "A new code fix compiled, but its original tests were not checked.");
+      f.discover([{ path: session, workspace: f.alpha }]);
+      const prompts: string[] = [];
+      const run = () => f.run((prompt: string) => {
+        prompts.push(prompt);
+        return { deltas: [] };
+      }, { workspace: f.alpha });
+
+      const first = await run();
+      expect(first.errors).toEqual([]);
+      expect(first.sessionsProcessed).toBe(1);
+      expect((await run()).sessionsProcessed).toBe(0);
+      const initialCount = prompts.length;
+
+      await new Promise(resolve => setTimeout(resolve, 25));
+      await recordOutcome({
+        sessionId: session, workspace: f.alpha, outcome: "success",
+        autoGraded: true, rulesUsed: [], notes: "AUTO_GUESS_DO_NOT_REOPEN",
+      }, f.config, "auto-late-001");
+      await recordOutcome({
+        sessionId: path.join(f.env.home, "sessions", "different-original.jsonl"),
+        workspace: f.alpha, outcome: "failure", rulesUsed: [],
+        notes: "FOREIGN_SESSION_DO_NOT_REOPEN",
+      }, f.config, "foreign-late-002");
+      const negative = await run();
+      expect(negative.errors).toEqual([]);
+      expect(negative.sessionsProcessed).toBe(0);
+      expect(prompts).toHaveLength(initialCount);
+
+      await new Promise(resolve => setTimeout(resolve, 25));
+      await recordOutcome({
+        sessionId: session, workspace: f.alpha, outcome: "failure",
+        rulesUsed: [], hadRetries: true, notes: "INDEPENDENT_ORIGINAL_TESTS_FAILED",
+      }, f.config, "reviewed-late-003");
+      const corrected = await run();
+      expect(corrected.errors).toEqual([]);
+      expect(corrected.sessionsProcessed).toBe(1);
+      expect(prompts.slice(initialCount).join("\n")).toContain("INDEPENDENT_ORIGINAL_TESTS_FAILED");
+      expect(prompts.slice(initialCount).join("\n")).not.toContain("AUTO_GUESS_DO_NOT_REOPEN");
+      const repeat = await run();
+      expect(repeat.errors).toEqual([]);
+      expect(repeat.sessionsProcessed).toBe(0);
+    });
+  });
+});
 
 describe("orchestrateReflection session workspace ownership", () => {
   test("carries recorded and indexed agent identity through diaries, new rules and reinforcement", async () => {
