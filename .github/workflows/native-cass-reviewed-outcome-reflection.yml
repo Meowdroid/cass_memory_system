@@ -1,7 +1,7 @@
 name: CASS source-bound reviewed outcome reflection GREEN
 on:
   push:
-    branches: [experiment/cass-reviewed-outcome-reflection-20261206]
+    branches: [opencode-native-memory, experiment/cass-reviewed-outcome-reflection-20261206]
     paths:
       - '.github/workflows/native-cass-reviewed-outcome-reflection.yml'
       - 'test/reflection-reviewed-outcome.test.ts'
