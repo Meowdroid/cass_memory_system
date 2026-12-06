@@ -1543,7 +1543,7 @@ describe("orchestrateReflection bounded growth (#101)", () => {
       const sessionPath = path.join(env.home, "sessions", "archive-overlap.jsonl");
       writeJsonlSession(sessionPath, [
         { role: "user", content: "Following b-retired111, investigate and fix the release manifest verification failure.", cwd: env.home },
-        { role: "assistant", content: "Applied b-retired111, fixed the manifest validation, and the whole test suite is green now.", cwd: env.home },
+        { role: "assistant", content: "Applied b-retired111, fixed the manifest validation, and the whole test suite is green now.\n// [cass: helpful b-retired111] - verified the original manifest fix", cwd: env.home },
       ]);
       const proposal = {
         type: "add" as const,
