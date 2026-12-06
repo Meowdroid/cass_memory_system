@@ -24,6 +24,7 @@ import {
   buildTranscriptRecordEvidence,
   classifySessionOutcome,
   extractRuleIdsFromTranscript,
+  loadOutcomes,
   type OutcomeInput,
   prepareOutcome,
   persistOutcomeRecord,
@@ -967,11 +968,22 @@ export async function orchestrateReflection(
         });
 
         sourceAgentsBySession.set(sessionPath, diary.agent);
+        // The most recent explicitly reported outcome for this EXACT source
+        // session and workspace may correct the diary's initial heuristic.
+        // A more recent auto-graded result is never independent review;
+        // other workspaces and other session IDs cannot supply a correction.
+        const reviewedOutcome = context.workspace
+          ? (await loadOutcomes(sessionConfig, 50, context.workspace, sessionPath))
+            .filter(record => record.autoGraded !== true
+              && record.workspace === context.workspace
+              && record.sessionId === sessionPath)
+            .at(-1)
+          : undefined;
         // Preserve original details that diary summarization can omit. The
         // reflector receives exactly this session's sanitized segment: a
         // continuation must never reintroduce previously reflected turns.
         const reflectResult = await reflectOnSession(
-          diary, context.snapshot, sessionConfig, options.io, sliceNote + content,
+          diary, context.snapshot, sessionConfig, options.io, sliceNote + content, reviewedOutcome,
         );
         proposedDeltas = reflectResult.deltas;
         if (reflectResult.failure !== undefined) {
