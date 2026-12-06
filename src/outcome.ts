@@ -1069,14 +1069,15 @@ const REJECTION_SIGNAL_PATTERNS = [
  * - Error pattern frequency
  * - Retry and tool-rejection signals
  *
- * Returns null if no rule IDs are provided (nothing to record against).
+ * Session outcomes are original task evidence even when no rule was
+ * exposed. An empty rule list means no attributable rule feedback, not
+ * permission to discard the result of a failed or successful task.
  */
 export function classifySessionOutcome(
   content: string,
   diary: DiaryEntry,
   ruleIds: string[],
-): OutcomeInput | null {
-  if (ruleIds.length === 0) return null;
+): OutcomeInput {
 
   // Focus sentiment on the last portion of content (more recent = more relevant)
   const tailLength = Math.max(2000, Math.floor(content.length * 0.2));
