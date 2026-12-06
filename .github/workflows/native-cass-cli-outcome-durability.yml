@@ -1,7 +1,7 @@
 name: Native CASS CLI no-feedback outcome durability GREEN
 on:
   push:
-    branches: [experiment/cass-outcome-no-feedback-durability-20261206]
+    branches: [opencode-native-memory]
     paths:
       - '.github/workflows/native-cass-cli-outcome-durability.yml'
       - 'src/commands/outcome.ts'
