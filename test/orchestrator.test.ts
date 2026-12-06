@@ -34,7 +34,7 @@ import { cleanupEnvironment, createIsolatedEnvironment, makeCassStub, type TestE
 // behavior and producing dozens of unrelated, misleading failures.
 const MISSING_CASS_BINARY = process.platform === "win32"
   ? path.join(path.parse(process.cwd()).root, "__missing__", "cass.exe")
-  : MISSING_CASS_BINARY;
+  : "/__missing__/cass";
 
 async function withEnv<T>(
   overrides: Record<string, string | undefined>,
