@@ -382,6 +382,17 @@ nor the saved record proves that external tests passed. An identical replay
 does not append another event. Native self-inference transcripts, missing
 workspace authorization and failed reflection do not qualify for recording.
 
+If an explicit `cm outcome` record already exists for a session **before that session is
+reflected**, `cm reflect` supplies the newest explicitly reported outcome for the
+same session and exact workspace to the native reflector. An auto-graded event
+cannot displace a deliberate report. This outcome is labelled **unverified
+review metadata** and kept separate from original session evidence; it cannot
+supply an original source quotation or automatically credit a rule. Notes are
+redacted, length-bounded and XML-escaped. A review reported **after** the original
+session is already fully reflected does not by itself trigger reprocessing; a
+later independently sourced correction still needs a new eligible session.
+Do not infer an original passing test receipt from the reported status alone.
+
 `--workspace` defaults to the current directory; pass the same project used for context retrieval. Each new
 record retains its workspace, event ID, and the playbook owning each rule, so
 replaying the log from another directory cannot redirect feedback. Replaying an
