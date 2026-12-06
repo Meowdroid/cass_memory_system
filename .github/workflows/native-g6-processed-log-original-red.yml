@@ -1,0 +1,41 @@
+name: Original CASS G6 source-log JSON ambiguity prereg RED
+on:
+  push:
+    branches: [experiment/g6-native-processed-log-ambiguity-20261206]
+    paths:
+      - '.github/workflows/native-g6-processed-log-original-red.yml'
+      - 'test/processed-log-duplicate-hidden-oracle.test.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  original-red:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - run: bun install --frozen-lockfile
+      - name: Preserve original source SHA and verify exactly two behavior failures
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object src/tracking.ts)" = "2eec37bbc00c1a674952482609e0ab6f088a2290"
+          test "$(git hash-object test/processed-log-duplicate-hidden-oracle.test.ts)" = "0a830bc9407df451712d6984a3467e77aa8a6942"
+          set +e
+          bun test test/processed-log-duplicate-hidden-oracle.test.ts > g6-red.log 2>&1
+          status=$?
+          set -e
+          cat g6-red.log
+          test "$status" -ne 0
+          grep -Eq '1 pass' g6-red.log
+          grep -Eq '2 fail' g6-red.log
+          echo 'CASS_ORIGINAL_G6_2_RED_1_VALID_CONTROL'
