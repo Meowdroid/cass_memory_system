@@ -3,6 +3,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import yaml from "yaml";
 import { formatSessionRecords } from "./cass.js";
 import { getSanitizeConfig, loadConfig, resolvePlaybookStoragePath } from "./config.js";
 import { withLock } from "./lock.js";
@@ -521,6 +522,13 @@ export async function loadOutcomes(config: Config, limit = 100, workspace?: stri
     for await (const line of recentLogLines(logPath)) {
       let value;
       try { value = JSON.parse(line); } catch { continue; }
+      // The original outcome/source identity must not be rebound through
+      // duplicated JSON object keys (including escaped aliases). Reject the
+      // entire replay rather than silently losing a correction or retargeting
+      // an already accepted source. JSON.parse still validates JSON syntax.
+      if (yaml.parseDocument(line, { uniqueKeys: true }).errors.length > 0) {
+        throw new Error("Outcome log contains ambiguous duplicate JSON object fields");
+      }
       if (sessionId !== undefined && value?.sessionId !== sessionId) continue;
       if (outcomeId !== undefined && value?.id !== outcomeId) continue;
       const parsed = OutcomeRecordSchema.safeParse(value);
