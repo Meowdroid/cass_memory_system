@@ -1,4 +1,4 @@
-name: CASS native autonomous unbriefed outcome original RED
+name: CASS native autonomous unbriefed outcome GREEN
 on:
   push:
     branches: [experiment/cass-automatic-no-rule-outcome-20261206]
@@ -26,17 +26,7 @@ jobs:
         with:
           bun-version: '1.4.5'
       - run: bun install --frozen-lockfile
-      - name: Original source frozen RED, both source gates
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git hash-object src/outcome.ts)" = "b8a5c6085756ef9e657f911ce10c7b5d7182b051"
-          test "$(git hash-object src/orchestrator.ts)" = "574467676d68b35531560c9f4dfa8866d88c4aa9"
-          set +e
-          bun test test/automatic-no-rule-outcome.test.ts --timeout 120000 > original.log 2>&1
-          rc=$?
-          set -e
-          cat original.log
-          test "$rc" -ne 0
-          grep -Eq '2 fail' original.log
-          echo "CASS_AUTO_UNBRIEFED_NATIVE_TWO_ORIGINAL_RED"
+      - name: Native automatic outcome and original reflector regressions
+        run: bun test test/automatic-no-rule-outcome.test.ts test/orchestrator.test.ts test/outcome.test.ts test/outcome-cli-no-feedback-durable.test.ts --timeout 120000
+      - name: TypeScript check
+        run: bun run typecheck
