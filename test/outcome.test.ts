@@ -751,7 +751,7 @@ describe("loadOutcomes", () => {
       const conflicting = [
         valid.replace('"sessionId":"source"', '"sessionId":"source","sessionId":"foreign"'),
         valid.replace('"sessionId":"source"', String.raw`"sessionId":"source","\u0073essionId":"foreign"`),
-        valid.replace('"rulesUsed":[]', '"rulesUsed":[],"rulesUsed":["b-forged"]"'.slice(0, -1)),
+        valid.replace('"rulesUsed":[]', '"rulesUsed":[],"rulesUsed":["b-forged"]'),
       ];
       for (const line of conflicting) {
         await fs.writeFile(log, valid + "\n" + line + "\n");
