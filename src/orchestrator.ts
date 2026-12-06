@@ -1104,25 +1104,24 @@ export async function orchestrateReflection(
             (id) => !judgedRuleIds.has(id) && context.outcomeOwners.has(id)
               && (context.ruleOwners.has(id) || !!sessionEvidence?.get(id)?.length),
           );
-          if (ruleIds.length > 0) {
+          // Preserve the source task outcome even if no earlier rule was
+          // consulted. Exposure is only required for attributing rule votes.
+          // The existing workspace/source and self-prompt filters still apply.
+          if (context.workspace) {
             const outcomeInput = classifySessionOutcome(gradableContent, diary, ruleIds);
-            if (outcomeInput && context.workspace) {
-              sessionOutcomes.push({
-                context,
-                input: {
-                  ...outcomeInput,
-                  workspace: context.workspace,
-                  // Full original records give occurrence keys the same
-                  // identity in global, workspace, and incremental passes.
-                  // Without structured records, retain the outcome but
-                  // abstain from inferring independent confidence evidence.
-                  transcriptEvidence: ruleIds.flatMap(ruleId => {
-                    const recordKeys = sessionEvidence?.get(ruleId);
-                    return recordKeys ? [{ ruleId, recordKeys }] : [];
-                  }),
-                },
-              });
-            }
+            sessionOutcomes.push({
+              context,
+              input: {
+                ...outcomeInput,
+                workspace: context.workspace,
+                // Source occurrence keys stay bound to original records.
+                // With no cited rules this remains an ungraded observation.
+                transcriptEvidence: ruleIds.flatMap(ruleId => {
+                  const recordKeys = sessionEvidence?.get(ruleId);
+                  return recordKeys ? [{ ruleId, recordKeys }] : [];
+                }),
+              },
+            });
           }
         }
 
