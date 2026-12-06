@@ -1,4 +1,4 @@
-name: CASS original 8b38d75 Windows broad reflection diagnostic
+name: CASS original Windows broad reflection baseline actual source
 on:
   push:
     branches: [experiment/cass-reflection-win-baseline-20261206]
@@ -19,30 +19,19 @@ jobs:
         with:
           bun-version: '1.4.5'
       - run: bun install --frozen-lockfile
-      - name: Show original full baseline failure signature without test edits
+      - name: Original unmodified source broad Windows suite baseline
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          $original='8b38d7502381b39a6ad5290e44381144f8ba1f29'
-          if((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA){throw 'Wrong checked out head'}
+          if((git hash-object 'test/orchestrator.test.ts').Trim() -cne '6d06df58481d8ea62c44e3886f5f1d6d205e2a1d'){throw 'Original orchestrator tests not pristine'}
           $args=@('test','test/orchestrator.test.ts','test/outcome.test.ts','test/outcome-cli-no-feedback-durable.test.ts','test/automatic-no-rule-outcome.test.ts','--timeout','120000')
           $out=Join-Path $env:RUNNER_TEMP 'original.stdout'
           $err=Join-Path $env:RUNNER_TEMP 'original.stderr'
           $p=Start-Process -FilePath (Get-Command bun).Source -ArgumentList $args -NoNewWindow -Wait -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
           $log=[IO.File]::ReadAllText($out)+[IO.File]::ReadAllText($err)
-          $names=@($log -split '?
-'|Where-Object{$_ -match '^(fail) '}|Sort-Object -Unique)
-          $summary=@($log -split '?
-'|Where-Object{$_ -match '^s*[0-9]+ (pass|fail|skip)$'})
+          $names=@($log -split '\r?\n'|Where-Object{$_ -match '^\(fail\) '}|Sort-Object -Unique)
+          $summary=@($log -split '\r?\n'|Where-Object{$_ -match '^\s*[0-9]+ (pass|fail|skip)$'})
           $names|ForEach-Object{Write-Output "ORIGINAL_FAIL $_"}
           $summary|ForEach-Object{Write-Output "ORIGINAL_SUMMARY $_"}
           Write-Output "ORIGINAL_WINDOWS_BASELINE_DONE exit=$($p.ExitCode) failures=$($names.Count)"
-          if($p.ExitCode -ne 1){throw 'Expected old full-suite Windows baseline failure for comparison'}
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: original-windows-reflection-baseline
-          path: |
-            ${{ runner.temp }}/original.stdout
-            ${{ runner.temp }}/original.stderr
-          retention-days: 7
+          if($p.ExitCode -eq 0){throw 'Unexpected original Windows baseline success; report changed conditions'}
