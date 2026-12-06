@@ -29,6 +29,96 @@ import {
 
 // --- Types ---
 
+/**
+ * Stored JSONL records are persisted provenance and outcome ownership, not
+ * general tolerant input. JSON.parse silently accepts duplicate object keys
+ * (including Unicode-escaped aliases) with last-wins semantics. A reader may
+ * never use such an ambiguous observation to attribute feedback or replay.
+ *
+ * Parse the JSON first to retain the previous malformed-line compatibility,
+ * then scan all object levels using decoded JSON string key identity.
+ * The scanner never evaluates JSON, performs I/O, or trusts nested values.
+ */
+class AmbiguousStoredOutcomeJsonError extends Error {
+  constructor(message = "Ambiguous stored outcome JSON: duplicate object key") {
+    super(message);
+    this.name = "AmbiguousStoredOutcomeJsonError";
+  }
+}
+
+function parseStoredOutcomeJson(text: string): unknown {
+  const decoded: unknown = JSON.parse(text);
+  let at = 0;
+  const space = () => {
+    while (at < text.length && (
+      text[at] === " " || text[at] === "\r" || text[at] === "\n" || text[at] === "\t"
+    )) at++;
+  };
+  const quoted = (): string => {
+    const start = at++;
+    while (at < text.length) {
+      if (text[at] === "\\") {
+        at += 2;
+        continue;
+      }
+      if (text[at++] === '"') {
+        return JSON.parse(text.slice(start, at)) as string;
+      }
+    }
+    throw new AmbiguousStoredOutcomeJsonError("Corrupt stored outcome JSON string");
+  };
+  const value = (depth: number): void => {
+    if (depth > 256) {
+      throw new AmbiguousStoredOutcomeJsonError("Corrupt stored outcome JSON: excessive nesting");
+    }
+    space();
+    if (text[at] === "{") {
+      at++;
+      space();
+      if (text[at] === "}") { at++; return; }
+      const keys = new Set<string>();
+      while (at < text.length) {
+        space();
+        const key = quoted();
+        if (keys.has(key)) {
+          throw new AmbiguousStoredOutcomeJsonError(
+            "Ambiguous stored outcome JSON: duplicate object key " + JSON.stringify(key),
+          );
+        }
+        keys.add(key);
+        space();
+        at++; // colon; JSON.parse already validated the input grammar
+        value(depth + 1);
+        space();
+        if (text[at] === "}") { at++; return; }
+        at++; // comma
+      }
+    } else if (text[at] === "[") {
+      at++;
+      space();
+      if (text[at] === "]") { at++; return; }
+      while (at < text.length) {
+        value(depth + 1);
+        space();
+        if (text[at] === "]") { at++; return; }
+        at++; // comma
+      }
+    } else if (text[at] === '"') {
+      quoted();
+    } else {
+      // A primitive token is already valid, thanks to JSON.parse above.
+      while (at < text.length && !/[,\]\}\s]/.test(text[at]!)) at++;
+    }
+  };
+  space();
+  value(0);
+  space();
+  if (at !== text.length) {
+    throw new AmbiguousStoredOutcomeJsonError("Corrupt stored outcome JSON scan");
+  }
+  return decoded;
+}
+
 export type OutcomeStatus = "success" | "failure" | "partial" | "mixed"; // added mixed to match CLI
 export type Sentiment = "positive" | "negative" | "neutral";
 
@@ -374,7 +464,11 @@ export async function persistOutcomeRecord(record: OutcomeRecord, config: Config
     let alreadyRecorded = false;
     for await (const line of recentLogLines(parsed.path)) {
       let existing: unknown;
-      try { existing = JSON.parse(line); } catch { continue; }
+      try { existing = parseStoredOutcomeJson(line); }
+      catch (error) {
+        if (error instanceof AmbiguousStoredOutcomeJsonError) throw error;
+        continue; // Retain the original tolerant treatment for invalid JSON.
+      }
       if (existing && typeof existing === "object" && "id" in existing && existing.id === parsed.id) {
         const prior = OutcomeRecordSchema.parse(existing);
         if (prior.globalPlaybookPath && cleaned.globalPlaybookPath
@@ -520,7 +614,11 @@ export async function loadOutcomes(config: Config, limit = 100, workspace?: stri
   for (const logPath of paths) {
     for await (const line of recentLogLines(logPath)) {
       let value;
-      try { value = JSON.parse(line); } catch { continue; }
+      try { value = parseStoredOutcomeJson(line); }
+      catch (error) {
+        if (error instanceof AmbiguousStoredOutcomeJsonError) throw error;
+        continue; // Malformed historical syntax is not a trusted outcome.
+      }
       if (sessionId !== undefined && value?.sessionId !== sessionId) continue;
       if (outcomeId !== undefined && value?.id !== outcomeId) continue;
       const parsed = OutcomeRecordSchema.safeParse(value);
