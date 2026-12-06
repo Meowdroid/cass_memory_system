@@ -1,4 +1,4 @@
-name: CASS native reviewed original outcome prompt frozen RED
+name: CASS source-bound reviewed outcome reflection GREEN
 on:
   push:
     branches: [experiment/cass-reviewed-outcome-reflection-20261206]
@@ -14,8 +14,12 @@ permissions:
   contents: read
 jobs:
   native:
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,19 +28,13 @@ jobs:
         with:
           bun-version: '1.4.5'
       - run: bun install --frozen-lockfile
-      - name: Original unmodified native CASS learning path must show missing reviewed outcomes
+      - name: Frozen new reviewer contract and existing source outcome safety
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git hash-object src/orchestrator.ts)" = "bc29ffd4540ea355d00bace81eaa5f4fcad341b1"
-          test "$(git hash-object src/llm.ts)" = "c8cde766dcc50de32e1f18c50d9318da6183d9b5"
-          test "$(git hash-object src/reflect.ts)" = "619d51db0e0d956f2517f7987decf2d37ef182fe"
-          set +e
-          bun test test/reflection-reviewed-outcome.test.ts --timeout 120000 > red.log 2>&1
-          rc=$?
-          set -e
-          cat red.log
-          test "$rc" -ne 0
-          grep -Eq '^  2 fail$' red.log
-          grep -Eq '^  1 pass$' red.log
-          echo "ORIGINAL_REVIEWED_OUTCOME_TO_REFLECTOR_RED"
+          bun test test/reflection-reviewed-outcome.test.ts test/outcome.test.ts test/outcome-cli-no-feedback-durable.test.ts test/automatic-no-rule-outcome.test.ts --timeout 120000
+      - name: Entire original reflector and interrupted recovery regression Linux
+        if: runner.os == 'Linux'
+        run: bun test test/orchestrator.test.ts --timeout 120000
+      - name: TypeScript
+        run: bun run typecheck
