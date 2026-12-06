@@ -3,7 +3,7 @@ on:
   push:
     branches: [experiment/cass-automatic-no-rule-outcome-20261206]
     paths:
-      - '.github/workflows/native-cass-windows-eight-suite-green.yml'
+      - '.github/workflows/native-cass-no-rule-candidate-original-336.yml'
       - 'test/helpers/temp.ts'
       - 'test/helpers/native-cass-executable.ts'
       - 'src/utils.ts'
