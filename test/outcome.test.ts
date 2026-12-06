@@ -738,6 +738,28 @@ describe("outcome recovery ownership", () => {
 });
 
 describe("loadOutcomes", () => {
+  it("fails closed on duplicate persisted outcome source and feedback keys", async () => {
+    await withTempCassHome(async env => {
+      const config = createTestConfig({ playbookPath: env.playbookPath });
+      const log = path.join(env.cassMemoryDir, "outcomes.jsonl");
+      const valid = JSON.stringify({
+        sessionId: "source", outcome: "success", recordedAt: "2026-12-06T10:00:00Z",
+        path: log, workspace: env.home, rulesUsed: [],
+      });
+      await fs.writeFile(log, valid + "\n");
+      expect((await loadOutcomes(config, 10, env.home, "source")).map(item => item.sessionId)).toEqual(["source"]);
+      const conflicting = [
+        valid.replace('"sessionId":"source"', '"sessionId":"source","sessionId":"foreign"'),
+        valid.replace('"sessionId":"source"', String.raw`"sessionId":"source","\u0073essionId":"foreign"`),
+        valid.replace('"rulesUsed":[]', '"rulesUsed":[],"rulesUsed":["b-forged"]"'.slice(0, -1)),
+      ];
+      for (const line of conflicting) {
+        await fs.writeFile(log, valid + "\n" + line + "\n");
+        await expect(loadOutcomes(config, 10, env.home, "source")).rejects.toThrow(/ambiguous/);
+      }
+    }, "load-outcome-duplicate-source");
+  });
+
   it("returns empty array when file does not exist", async () => {
     await withTempCassHome(async (env) => {
       const originalCwd = process.cwd();
