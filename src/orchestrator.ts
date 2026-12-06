@@ -591,7 +591,7 @@ export async function orchestrateReflection(
               normalizeWorkspacePath(review.workspace) !== configWorkspace) continue;
           const originalPath = sessionPathFor(review.sessionId);
           const prior = processedSession(originalPath);
-          if (!prior || prior.status === "failed") continue;
+          if (!prior || prior.status === "failed" || prior.recordCount === undefined) continue;
           const checkpoint = Date.parse(prior.processedAt);
           const reviewed = Date.parse(review.recordedAt);
           if (Number.isFinite(checkpoint) && Number.isFinite(reviewed) && reviewed > checkpoint) {
@@ -824,6 +824,22 @@ export async function orchestrateReflection(
         }
         if (malformedLines > 0) {
           throw new Error(`Incomplete JSONL transcript: ${malformedLines} malformed record(s); retry after the transcript is repaired`);
+        }
+        if (newlyReviewedSessions.has(sessionPath) && priorDone && watermark !== undefined && records) {
+          // A late outcome is new *metadata*, not permission to replace
+          // accepted source evidence. A full review deliberately bypasses
+          // incremental slicing, so it must separately verify the original
+          // accepted prefix before diary generation or any LLM call.
+          if (records.length < watermark ||
+              (watermark > 0 && (!prior?.lastRecordHash ||
+                hashRecord(records[watermark - 1]) !== prior.lastRecordHash))) {
+            throw new Error("Previously reviewed transcript boundary changed; restore the accepted original evidence");
+          }
+          if (prior?.nativePrefixSha256 &&
+              (!openCodeSource ||
+                nativePrefixHash(openCodeSource, records, watermark) !== prior.nativePrefixSha256)) {
+            throw new Error("Previously reviewed native OpenCode prefix changed; restore the accepted original evidence");
+          }
         }
         const structuredTranscript = [".json", ".jsonl"].includes(path.extname(sessionPath).toLowerCase());
         if (records === null && (watermark !== undefined || structuredTranscript)) {
