@@ -49,6 +49,39 @@ describe("native CLI retains outcome even when shown-only feedback must abstain"
     });
   });
 
+  it("persists the outcome through actual bun cm CLI and replays a keyed retry exactly once", async () => {
+    await withTempCassHome(async env => {
+      const cfg = createTestConfig({ playbookPath: env.playbookPath });
+      await savePlaybook(createTestPlaybook([createTestBullet({ id: "b-actual-cli" })]), cfg.playbookPath);
+      await fs.writeFile(path.join(env.cassMemoryDir, "context-log.jsonl"), JSON.stringify({
+        session: "ses_cli_trace_01", workspace: env.home, ruleIds: ["b-actual-cli"],
+        timestamp: "2026-12-05T00:00:00.000Z",
+      }) + "\n");
+      const before = await fs.readFile(cfg.playbookPath, "utf8");
+      const args = [process.execPath, path.join(import.meta.dir, "../src/cm.ts"),
+        "outcome", "success", "--session", "ses_cli_trace_01",
+        "--workspace", env.home, "--request-id", "native-cli-original-episode-01", "--json"];
+      const first = Bun.spawnSync(args, { cwd: env.home, stdout: "pipe", stderr: "pipe" });
+      expect(first.exitCode).toBe(0);
+      const recorded = JSON.parse(first.stdout.toString());
+      expect(recorded.success).toBe(true);
+      expect(recorded.data.recorded).toBe(true);
+      expect(recorded.data.feedbackRecorded).toBe(false);
+      const second = Bun.spawnSync(args, { cwd: env.home, stdout: "pipe", stderr: "pipe" });
+      expect(second.exitCode).toBe(0);
+      const replay = JSON.parse(second.stdout.toString());
+      expect(replay.data.outcomeId).toBe(recorded.data.outcomeId);
+      const rows = await loadOutcomes(cfg, 10, env.home);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        sessionId: "ses_cli_trace_01", outcome: "success",
+        autoGraded: true, rulesUsed: ["b-actual-cli"],
+      });
+      expect((await loadPlaybook(cfg.playbookPath)).bullets[0].helpfulCount).toBe(0);
+      expect(await fs.readFile(cfg.playbookPath, "utf8")).toBe(before);
+    });
+  });
+
   it("retains a failed original session even with zero matching briefing rules", async () => {
     await withTempCassHome(async env => {
       const cfg = createTestConfig({ playbookPath: env.playbookPath });
