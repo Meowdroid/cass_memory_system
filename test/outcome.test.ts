@@ -751,9 +751,9 @@ describe("loadOutcomes", () => {
         `"id":"other-id","id":"${original.id}"`,
       );
       expect(ambiguous).toContain('"id":"other-id"');
-      await fs.writeFile(original.path, ambiguous + "\\n");
+      await fs.writeFile(original.path, ambiguous + "\n");
       await expect(persistOutcomeRecord(original, config)).rejects.toThrow(/ambiguous duplicate/);
-      expect(await fs.readFile(original.path, "utf8")).toBe(ambiguous + "\\n");
+      expect(await fs.readFile(original.path, "utf8")).toBe(ambiguous + "\n");
     }, "outcome-duplicate-idempotence");
   });
 
