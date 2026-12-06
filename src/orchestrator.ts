@@ -654,6 +654,26 @@ export async function orchestrateReflection(
           sessions.push(sessionPath);
           discoveryInfo.set(sessionPath, s);
         }
+        // The native timeline has a lookback window. An independently
+        // reviewed, previously admitted source may no longer appear there;
+        // that must not silently lose its correction. Admit at most one such
+        // old source per invocation, within the ordinary total session budget.
+        // Do not bypass an explicit agent/date filter or path exclusion.
+        if (!options.agent && !options.days) {
+          const maxSelected = Math.max(1, options.maxSessions || 5);
+          for (const reviewedPath of [...newlyReviewedSessions].sort()) {
+            if (discoveryInfo.has(reviewedPath)) continue;
+            if (!config.sessionIncludeAll && (config.sessionExcludePatterns ?? [])
+                .some(pattern => reviewedPath.toLowerCase().includes(pattern.toLowerCase()))) continue;
+            if (statSizeSync(reviewedPath) === undefined) {
+              errors.push(`Independently reviewed source is unavailable: ${reviewedPath}`);
+              continue;
+            }
+            if (sessions.length >= maxSelected) sessions.pop();
+            sessions.push(reviewedPath);
+            break;
+          }
+        }
       } catch (err: any) {
         errors.push(`Session discovery failed: ${err.message}`);
         return { sessionsProcessed: 0, deltasGenerated: 0, errors, autoOutcome };
