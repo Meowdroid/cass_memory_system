@@ -52,6 +52,18 @@ async function withEnv<T>(
 
 async function withIsolatedHome<T>(fn: (env: TestEnv) => Promise<T>): Promise<T> {
   const env = await createIsolatedEnvironment("orchestrator-test");
+  // Windows temp roots can contain an 8.3 parent (RUNNER~1), while the
+  // storage layer resolves directory owners to long canonical paths. Keep
+  // all test-owned source IDs, workspaces and expected ledger paths on one
+  // exact filesystem spelling rather than comparing two aliases as bytes.
+  if (process.platform === "win32") {
+    const longHome = realpathSync.native(env.home);
+    env.home = longHome;
+    env.cassMemoryDir = path.join(longHome, ".cass-memory");
+    env.configPath = path.join(env.cassMemoryDir, "config.json");
+    env.playbookPath = path.join(env.cassMemoryDir, "playbook.yaml");
+    env.diaryDir = path.join(env.cassMemoryDir, "diary");
+  }
   const originalHome = process.env.HOME;
   const originalUserProfile = process.env.USERPROFILE;
   const originalCwd = process.cwd();
