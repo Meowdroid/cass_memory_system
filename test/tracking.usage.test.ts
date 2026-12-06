@@ -335,6 +335,20 @@ describe("Usage Analytics Tracking", () => {
       expect(hasAfterEvent).toBe(true);
     });
 
+    test("rejects duplicate top-level, nested and escaped usage keys without dropping valid events", async () => {
+      const safe = { timestamp: "2026-12-06T00:00:00Z", event: "command_run",
+        data: { command: "legitimate", duration_ms: 1, success: true } };
+      const duplicateTop = '{"timestamp":"2026-12-06T00:00:00Z","event":"command_run","event":"bullet_marked","data":{"command":"forged","duration_ms":1,"success":true}}';
+      const duplicateNested = '{"timestamp":"2026-12-06T00:00:00Z","event":"command_run","data":{"command":"forged","duration_ms":1,"success":true,"success":false}}';
+      const duplicateEscaped = String.raw`{"timestamp":"2026-12-06T00:00:00Z","event":"command_run","\u0065vent":"bullet_marked","data":{"command":"forged","duration_ms":1,"success":true}}`;
+      await fs.writeFile(getUsageLogPath(),
+        [JSON.stringify(safe), duplicateTop, duplicateNested, duplicateEscaped, JSON.stringify(safe)].join("\n") + "\n",
+        "utf-8");
+      const events = await loadUsageEvents();
+      expect(events).toHaveLength(2);
+      expect(events.every((event) => event.event === "command_run")).toBe(true);
+      expect(events.every((event) => event.data.command === "legitimate")).toBe(true);
+    });
     test("handles malformed lines gracefully", async () => {
       // Write some malformed content directly
       const logPath = getUsageLogPath();
