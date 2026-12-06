@@ -1,0 +1,42 @@
+name: CASS native autonomous unbriefed outcome original RED
+on:
+  push:
+    branches: [experiment/cass-automatic-no-rule-outcome-20261206]
+    paths:
+      - '.github/workflows/native-cass-automatic-no-rule-outcome.yml'
+      - 'src/outcome.ts'
+      - 'src/orchestrator.ts'
+      - 'test/automatic-no-rule-outcome.test.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - run: bun install --frozen-lockfile
+      - name: Original source frozen RED, both source gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object src/outcome.ts)" = "b8a5c6085756ef9e657f911ce10c7b5d7182b051"
+          test "$(git hash-object src/orchestrator.ts)" = "574467676d68b35531560c9f4dfa8866d88c4aa9"
+          set +e
+          bun test test/automatic-no-rule-outcome.test.ts --timeout 120000 > original.log 2>&1
+          rc=$?
+          set -e
+          cat original.log
+          test "$rc" -ne 0
+          grep -Eq '2 fail' original.log
+          echo "CASS_AUTO_UNBRIEFED_NATIVE_TWO_ORIGINAL_RED"
