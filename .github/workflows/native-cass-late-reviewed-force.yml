@@ -1,0 +1,30 @@
+name: CASS late corrected source force-reflection original replay
+on:
+  push:
+    branches: [experiment/cass-late-reviewed-outcome-force-20261206]
+    paths:
+      - '.github/workflows/native-cass-late-reviewed-force.yml'
+      - 'test/reflection-late-reviewed-outcome-force.test.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - run: bun install --frozen-lockfile
+      - name: Native late reviewed correction + zero false grade / original source unchanged
+        run: bun test test/reflection-late-reviewed-outcome-force.test.ts test/reflection-reviewed-outcome.test.ts --timeout 120000
+      - name: TypeScript
+        run: bun run typecheck
