@@ -1601,7 +1601,7 @@ describe("orchestrateReflection bounded growth (#101)", () => {
           expect(retried.errors).toEqual([]);
           expect(retried.sessionsProcessed).toBe(1);
           expect(retried.autoOutcome?.outcomesRecorded).toBe(1);
-          expect(retried.autoOutcome?.feedbackApplied).toBe(1);
+          expect(retried.autoOutcome?.feedbackApplied).toBe(0);
           const saved = await loadPlaybook(env.playbookPath);
           expect(saved.bullets.find(bullet => bullet.id === retired.id)?.feedbackEvents).toHaveLength(2);
           expect(saved.bullets.filter(bullet => bullet.content === proposal.bullet.content)).toHaveLength(hasProposals ? 1 : 0);
@@ -4008,7 +4008,7 @@ describe("orchestrateReflection interrupted commit recovery", () => {
         expect(fixture.calls()).toBe(2);
         expect(existsSync(fixture.pendingPath)).toBe(false);
         expect(recovered.autoOutcome?.outcomesRecorded).toBe(2);
-        expect(recovered.autoOutcome?.feedbackApplied).toBe(2);
+        expect(recovered.autoOutcome?.feedbackApplied).toBe(0);
 
         const global = readPlaybook(f.env.playbookPath);
         expect(global.metadata.totalReflections).toBe(1);
@@ -4025,8 +4025,9 @@ describe("orchestrateReflection interrupted commit recovery", () => {
           const rules = readPlaybook(file).bullets as PlaybookBullet[];
           expect(rules.find(b => b.id === "b-aaa111")?.helpfulCount).toBe(1);
           expect(rules.find(b => b.id === "b-aaa111")?.feedbackEvents).toHaveLength(1);
-          expect(rules.find(b => b.id === "b-bbb222")?.helpfulCount).toBe(1);
-          expect(rules.find(b => b.id === "b-bbb222")?.feedbackEvents).toHaveLength(1);
+          // A mere mention of b-bbb222 in the session is not evidence of help.
+          expect(rules.find(b => b.id === "b-bbb222")?.helpfulCount).toBe(0);
+          expect(rules.find(b => b.id === "b-bbb222")?.feedbackEvents).toHaveLength(0);
           expect(log.has(fixture.sessions[index]!)).toBe(true);
           expect(log.get(fixture.sessions[index]!)).toMatchObject({ recordCount: 2, pendingOutcomes: [] });
           const records = readFileSync(fixture.outcomePaths[index]!, "utf8").trim().split("\n").map(line => JSON.parse(line));
@@ -4230,14 +4231,14 @@ describe("orchestrateReflection durable outcome recovery", () => {
           const delivered = await orchestrateReflection(config, { workspace: gamma, io });
           expect(delivered.errors).toEqual([]);
           expect(delivered.autoOutcome?.outcomesRecorded).toBe(1);
-          expect(delivered.autoOutcome?.feedbackApplied).toBe(1);
+          expect(delivered.autoOutcome?.feedbackApplied).toBe(0);
           const log = new ProcessedLog(logPath);
           await log.load();
           expect(log.get(sessionPath)?.pendingOutcomes).toEqual([]);
           expect(JSON.parse(readFileSync(registryPath, "utf8")).logs).toEqual([]);
           expect(readPlaybook(env.playbookPath).metadata.totalReflections).toBe(1);
           expect(readPlaybook(env.playbookPath).metadata.totalSessionsProcessed).toBe(1);
-          expect(readPlaybook(env.playbookPath).bullets[0].helpfulCount).toBe(1);
+          expect(readPlaybook(env.playbookPath).bullets[0].helpfulCount).toBe(0);
           const recorded = readFileSync(prepared.path, "utf8");
           expect(recorded.trim().split("\n")).toHaveLength(1);
           expect(JSON.parse(recorded)).toMatchObject({ id: prepared.id, recordedAt: prepared.recordedAt });
@@ -4290,8 +4291,8 @@ describe("orchestrateReflection durable outcome recovery", () => {
 
       const result = await orchestrateReflection(config, { session: sessionPath });
       expect(result.errors).toEqual([]);
-      expect(result.autoOutcome?.feedbackApplied).toBe(1);
-      expect(readPlaybook(env.playbookPath).bullets[0].maturity).toBe("established");
+      expect(result.autoOutcome?.feedbackApplied).toBe(0);
+      expect(readPlaybook(env.playbookPath).bullets[0].maturity).toBe("candidate");
       const recorded = JSON.parse(readFileSync(prepared.path, "utf8").trim());
       expect(recorded.task).not.toContain("RUN_PRIVATE");
       if (owner === "recorded project") expect(recorded.task).not.toContain("TARGET_PRIVATE");
@@ -4318,14 +4319,15 @@ describe("orchestrateReflection durable outcome recovery", () => {
       const recovered = await orchestrateReflection(config, { session: sessionPath, io });
       expect(recovered.errors).toEqual([]);
       expect(recovered.sessionsProcessed).toBe(0);
-      expect(recovered.autoOutcome?.feedbackApplied).toBe(1);
+      expect(recovered.autoOutcome?.feedbackApplied).toBe(0);
       expect(reflectorCalls()).toBe(1);
       expect((await entry()).pendingOutcomes).toEqual([]);
       const records = readFileSync(outcomePath, "utf8").trim().split("\n").map(line => JSON.parse(line));
       expect(records).toHaveLength(1);
       expect(records[0]).toMatchObject({ id: pending.id, recordedAt: pending.recordedAt });
       const saved = readPlaybook(env.playbookPath);
-      expect(saved.bullets.find((b: PlaybookBullet) => b.id === "b-global1").helpfulCount).toBe(1);
+      expect(saved.bullets.find((b: PlaybookBullet) => b.id === "b-global1").helpfulCount).toBe(0);
+      // A specific original inline judgment is distinct from passive exposure.
       expect(saved.bullets.find((b: PlaybookBullet) => b.id === "b-inline1").helpfulCount).toBe(1);
 
       const again = await orchestrateReflection(config, { session: sessionPath, io });
@@ -4485,8 +4487,8 @@ describe("orchestrateReflection durable outcome recovery", () => {
       renameSync(outcomePath, `${outcomePath}.blocked-directory`);
       const recovered = await orchestrateReflection(config, { session: sessionPath, io });
       expect(recovered.errors).toEqual([]);
-      expect(recovered.autoOutcome?.feedbackApplied).toBe(2);
-      expect(readPlaybook(env.playbookPath).bullets[0].helpfulCount).toBe(2);
+      expect(recovered.autoOutcome?.feedbackApplied).toBe(0);
+      expect(readPlaybook(env.playbookPath).bullets[0].helpfulCount).toBe(0);
       expect((await entry()).pendingOutcomes).toEqual([]);
       expect(readFileSync(outcomePath, "utf8").trim().split("\n")).toHaveLength(2);
       expect(reflectorCalls()).toBe(2);
@@ -4525,7 +4527,7 @@ describe("orchestrateReflection durable outcome recovery", () => {
       const recovered = await orchestrateReflection(config, { session: sessionPath, io });
       expect(recovered.sessionsProcessed).toBe(0);
       expect(recovered.errors).toEqual([]);
-      expect(recovered.autoOutcome?.feedbackApplied).toBe(1);
+      expect(recovered.autoOutcome?.feedbackApplied).toBe(0);
       expect((await entry()).pendingOutcomes).toEqual([]);
       expect(reflectorCalls()).toBe(1);
     });
@@ -4546,9 +4548,10 @@ describe("orchestrateReflection durable outcome recovery", () => {
 
       const recovered = await orchestrateReflection(config, { session: sessionPath, io });
       expect(recovered.errors).toEqual([]);
-      expect(readPlaybook(repoPath!).bullets[0].helpfulCount).toBe(1);
+      expect(readPlaybook(repoPath!).bullets[0].helpfulCount).toBe(0);
       expect(readPlaybook(otherPlaybook).bullets[0].helpfulCount).toBe(0);
       expect(existsSync(path.join(otherRoot, ".cass", "outcomes.jsonl"))).toBe(false);
+      expect(readFileSync(outcomePath, "utf8").trim().split("\n")).toHaveLength(1);
       expect((await entry()).pendingOutcomes).toEqual([]);
     }, { repoRule: true });
   });
