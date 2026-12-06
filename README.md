@@ -369,8 +369,11 @@ cm outcome success b-8f3a2c --workspace ~/code/api --summary "Fixed auth bug"
 cm outcome-apply --workspace ~/code/api
 ```
 
-The CLI saves the outcome before applying feedback. `--workspace` defaults to the
-current directory; pass the same project used for context retrieval. Each new
+The CLI **durably saves every valid original outcome before considering rule feedback**,
+including a failed session without a logged briefing and an automatic success for which
+only displayed rules are known. A shown-only result returns `recorded: true`, its stable
+`outcomeId`, and `feedbackRecorded: false`, instead of disappearing from the outcome log.
+`--workspace` defaults to the current directory; pass the same project used for context retrieval. Each new
 record retains its workspace, event ID, and the playbook owning each rule, so
 replaying the log from another directory cannot redirect feedback. Replaying an
 event applies it at most once per rule. An ID that was unknown when recorded does
