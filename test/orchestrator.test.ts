@@ -3114,6 +3114,10 @@ describe("automatic rediscovery of independently reviewed admitted sources", () 
         sessionId: session, workspace: f.alpha, outcome: "failure",
         rulesUsed: [], hadRetries: true, notes: "INDEPENDENT_ORIGINAL_TESTS_FAILED",
       }, f.config, "reviewed-late-003");
+      // The source has aged out of the ordinary timeline: a source-qualified,
+      // independently reviewed outcome must remain discoverable from the
+      // already admitted ledger, not from recent native sessions alone.
+      f.discover([]);
       const corrected = await run();
       expect(corrected.errors).toEqual([]);
       expect(corrected.sessionsProcessed).toBe(1);
