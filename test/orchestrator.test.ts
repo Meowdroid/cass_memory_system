@@ -29,6 +29,13 @@ import { createBullet, createTestConfig, createTestFeedbackEvent, createTestPlay
 import { type LlmShimConfig, withLlmShim } from "./helpers/llm-shim.js";
 import { cleanupEnvironment, createIsolatedEnvironment, makeCassStub, type TestEnv } from "./helpers/temp.js";
 
+// A POSIX-only nonexistent executable spelling is not a valid Windows
+// launch target: Bun may report EFTYPE rather than ENOENT, hiding fallback
+// behavior and producing dozens of unrelated, misleading failures.
+const MISSING_CASS_BINARY = process.platform === "win32"
+  ? path.join(path.parse(process.cwd()).root, "__missing__", "cass.exe")
+  : MISSING_CASS_BINARY;
+
 async function withEnv<T>(
   overrides: Record<string, string | undefined>,
   fn: () => Promise<T> | T,
@@ -117,7 +124,7 @@ async function withMergeReflection(
     const config = createTestConfig({
       playbookPath: env.playbookPath,
       diaryDir: env.diaryDir,
-      cassPath: "/__missing__/cass",
+      cassPath: MISSING_CASS_BINARY,
       validationEnabled: false,
     });
     // These are user-level policies; a session outside the launch cwd reloads
@@ -414,7 +421,7 @@ describe("orchestrateReflection after legacy playbook repair (#99)", () => {
       const globalBefore = repository ? readPlaybook(env.playbookPath).bullets : undefined;
       const config = createTestConfig({
         playbookPath: env.playbookPath, diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass", validationEnabled: false,
+        cassPath: MISSING_CASS_BINARY, validationEnabled: false,
         semanticSearchEnabled: false, maxReflectorIterations: 1,
         projectRuleRouting: repository ? "repo" : "off",
       });
@@ -464,7 +471,7 @@ describe("orchestrateReflection (unit)", () => {
         { role: "assistant", content: `The original migration failed midway. ${command} prevented partial changes on retry.` },
       ]);
       const config = createTestConfig({
-        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: "/__missing__/cass",
+        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: MISSING_CASS_BINARY,
         validationEnabled: false, semanticSearchEnabled: false, maxReflectorIterations: 1,
       });
       await withEnv({ CASS_MEMORY_LLM: "none" }, async () => {
@@ -515,7 +522,7 @@ describe("orchestrateReflection (unit)", () => {
       mkdirSync(path.dirname(sessionPath), { recursive: true });
       writeFileSync(sessionPath, earlier.map(record => JSON.stringify(record)).join("\n") + "\n");
       const config = createTestConfig({
-        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: "/__missing__/cass",
+        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: MISSING_CASS_BINARY,
         validationEnabled: false, semanticSearchEnabled: false, maxReflectorIterations: 1,
       });
       const learned = "Regenerate database schema artifacts after changing a migration, before compiling dependent code.";
@@ -584,7 +591,7 @@ describe("orchestrateReflection (unit)", () => {
         writeFileSync(sessionPath, JSON.stringify({ info: metadata, messages }));
       write(info, original);
       const config = createTestConfig({
-        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: "/__missing__/cass",
+        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: MISSING_CASS_BINARY,
         validationEnabled: false, semanticSearchEnabled: false, maxReflectorIterations: 1,
       });
       writeFileSync(env.configPath, JSON.stringify(config));
@@ -648,7 +655,7 @@ describe("orchestrateReflection (unit)", () => {
       const continuation = { id: "msg_new", type: "user", text: "Verify the correction on a later independent continuation." };
       writeFileSync(source, JSON.stringify({ info, messages: records }));
       const cfg = createTestConfig({
-        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: "/__missing__/cass",
+        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: MISSING_CASS_BINARY,
         validationEnabled: false, semanticSearchEnabled: false, maxReflectorIterations: 1,
       });
       writeFileSync(env.configPath, JSON.stringify(cfg));
@@ -711,7 +718,7 @@ describe("orchestrateReflection (unit)", () => {
       mkdirSync(path.dirname(sessionPath), { recursive: true });
       writeFileSync(sessionPath, JSON.stringify({ info: { id: "ses_historical", parentID: "ses_parent", location: { directory: env.home } }, messages }));
       const config = createTestConfig({
-        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: "/__missing__/cass",
+        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: MISSING_CASS_BINARY,
         validationEnabled: false, semanticSearchEnabled: false, maxReflectorIterations: 1,
       });
       writeFileSync(env.configPath, JSON.stringify(config));
@@ -762,7 +769,7 @@ describe("orchestrateReflection (unit)", () => {
       const config = createTestConfig({
         playbookPath: env.playbookPath,
         diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass",
+        cassPath: MISSING_CASS_BINARY,
         validationEnabled: false,
       });
 
@@ -815,7 +822,7 @@ describe("orchestrateReflection (unit)", () => {
       const config = createTestConfig({
         playbookPath: env.playbookPath,
         diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass",
+        cassPath: MISSING_CASS_BINARY,
         validationEnabled: false,
       });
       // CASS_MEMORY_HOME / XDG_DATA_HOME would point the lock at real cm state.
@@ -866,7 +873,7 @@ describe("orchestrateReflection (unit)", () => {
       const config = createTestConfig({
         playbookPath: env.playbookPath,
         diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass",
+        cassPath: MISSING_CASS_BINARY,
         validationEnabled: false,
       });
 
@@ -932,7 +939,7 @@ describe("orchestrateReflection (unit)", () => {
       const config = createTestConfig({
         playbookPath: env.playbookPath,
         diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass",
+        cassPath: MISSING_CASS_BINARY,
         validationEnabled: false,
       });
 
@@ -981,7 +988,7 @@ describe("orchestrateReflection (unit)", () => {
       const config = createTestConfig({
         playbookPath: env.playbookPath,
         diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass",
+        cassPath: MISSING_CASS_BINARY,
         validationEnabled: false,
       });
 
@@ -1049,7 +1056,7 @@ describe("orchestrateReflection (unit)", () => {
       const config = createTestConfig({
         playbookPath: env.playbookPath,
         diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass",
+        cassPath: MISSING_CASS_BINARY,
         validationEnabled: false,
       });
 
@@ -1095,7 +1102,7 @@ describe("orchestrateReflection (unit)", () => {
       const config = createTestConfig({
         playbookPath: env.playbookPath,
         diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass",
+        cassPath: MISSING_CASS_BINARY,
         validationEnabled: false,
       });
 
@@ -1135,7 +1142,7 @@ describe("orchestrateReflection (unit)", () => {
       const config = createTestConfig({
         playbookPath: env.playbookPath,
         diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass",
+        cassPath: MISSING_CASS_BINARY,
         validationEnabled: false,
         dedupSimilarityThreshold: 0.85,
       });
@@ -1192,7 +1199,7 @@ describe("orchestrateReflection (unit)", () => {
       const config = createTestConfig({
         playbookPath: env.playbookPath,
         diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass",
+        cassPath: MISSING_CASS_BINARY,
         validationEnabled: false,
       });
 
@@ -1268,7 +1275,7 @@ describe("orchestrateReflection (unit)", () => {
       const config = createTestConfig({
         playbookPath: env.playbookPath,
         diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass",
+        cassPath: MISSING_CASS_BINARY,
         validationEnabled: false,
       });
 
@@ -1345,7 +1352,7 @@ describe("orchestrateReflection playbook metadata counters (#72)", () => {
       const config = createTestConfig({
         playbookPath: env.playbookPath,
         diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass",
+        cassPath: MISSING_CASS_BINARY,
         validationEnabled: false,
       });
 
@@ -1410,7 +1417,7 @@ describe("orchestrateReflection playbook metadata counters (#72)", () => {
       const config = createTestConfig({
         playbookPath: env.playbookPath,
         diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass",
+        cassPath: MISSING_CASS_BINARY,
         validationEnabled: false,
       });
 
@@ -1449,7 +1456,7 @@ describe("orchestrateReflection diary agent provenance (#73)", () => {
       const config = createTestConfig({
         playbookPath: env.playbookPath,
         diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass",
+        cassPath: MISSING_CASS_BINARY,
         validationEnabled: false,
       });
 
@@ -1490,7 +1497,7 @@ describe("orchestrateReflection reflector failures (#78)", () => {
       const config = createTestConfig({
         playbookPath: env.playbookPath,
         diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass",
+        cassPath: MISSING_CASS_BINARY,
         validationEnabled: false,
       });
 
@@ -1536,7 +1543,7 @@ describe("orchestrateReflection bounded growth (#101)", () => {
       const original = yaml.stringify(createTestPlaybook([retired]));
       writeFileSync(env.playbookPath, original);
       const config = createTestConfig({
-        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: "/__missing__/cass",
+        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: MISSING_CASS_BINARY,
         validationEnabled: false, semanticSearchEnabled: false, maxReflectorIterations: 1,
       });
       writeFileSync(env.configPath, JSON.stringify(config));
@@ -1603,7 +1610,7 @@ describe("orchestrateReflection bounded growth (#101)", () => {
       const bullet = createBullet({ id: "b-preserved111", content: "Keep database migration history available for recovery." });
       writeFileSync(env.playbookPath, yaml.stringify(createTestPlaybook([bullet])));
       const config = createTestConfig({
-        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: "/__missing__/cass",
+        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: MISSING_CASS_BINARY,
         validationEnabled: false, semanticSearchEnabled: false, maxReflectorIterations: 1,
       });
       writeFileSync(env.configPath, JSON.stringify({ ...config, playbookLimits: { maxArrayLength: 1 } }));
@@ -1674,7 +1681,7 @@ describe("orchestrateReflection bounded growth (#101)", () => {
       Object.assign(playbook.metadata, { producerVersion: "0.5.0" });
       writeFileSync(env.playbookPath, yaml.stringify(playbook));
       const config = createTestConfig({
-        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: "/__missing__/cass",
+        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: MISSING_CASS_BINARY,
         validationEnabled: false, semanticSearchEnabled: false, maxReflectorIterations: 1,
       });
       writeFileSync(env.configPath, JSON.stringify({ ...config, playbookLimits: { maxArrayLength: 4 } }));
@@ -1769,7 +1776,7 @@ describe("orchestrateReflection bounded growth (#101)", () => {
       });
       writeFileSync(env.playbookPath, yaml.stringify(createTestPlaybook([bullet])));
       const config = createTestConfig({
-        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: "/__missing__/cass",
+        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: MISSING_CASS_BINARY,
         validationEnabled: false, semanticSearchEnabled: false, maxReflectorIterations: 1,
       });
       writeFileSync(env.configPath, JSON.stringify({ ...config, playbookLimits: { maxArrayLength: 2 } }));
@@ -1836,7 +1843,7 @@ describe("orchestrateReflection incomplete session safety (#99)", () => {
           { role: "assistant", content: "// [cass: helpful b-abc111] - checking the exit status exposed the failure" },
         ]);
         const config = createTestConfig({
-          playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: "/__missing__/cass",
+          playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: MISSING_CASS_BINARY,
           validationEnabled: false, semanticSearchEnabled: false, embeddingModel: "none",
         });
         let calls = 0;
@@ -1882,7 +1889,7 @@ describe("orchestrateReflection incomplete session safety (#99)", () => {
       writeJsonlSession(sessionPath, [first]);
       writeFileSync(env.playbookPath, yaml.stringify(createTestPlaybook([])));
       const config = createTestConfig({
-        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: "/__missing__/cass",
+        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: MISSING_CASS_BINARY,
         validationEnabled: false, semanticSearchEnabled: false,
       });
       const current = async () => {
@@ -1923,7 +1930,7 @@ describe("orchestrateReflection incomplete session safety (#99)", () => {
         writeJsonlSession(sessionPath, full.slice(0, 2));
         writeFileSync(env.playbookPath, yaml.stringify(createTestPlaybook([])));
         const config = createTestConfig({
-          playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: "/__missing__/cass",
+          playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: MISSING_CASS_BINARY,
           validationEnabled: false, semanticSearchEnabled: false,
         });
         const readEntry = async () => {
@@ -2058,7 +2065,7 @@ describe("orchestrateReflection incomplete session safety (#99)", () => {
       const sessionPath = path.join(env.home, "session.md");
       writeFileSync(sessionPath, "# Debugging session\nThe integration build passed after regenerating the schema before compilation.\n");
       const config = createTestConfig({
-        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: "/__missing__/cass",
+        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: MISSING_CASS_BINARY,
         validationEnabled: false, semanticSearchEnabled: false, maxReflectorIterations: 1,
       });
       await withEnv({ CASS_MEMORY_LLM: "none" }, () => withLlmShim({ reflector: { deltas: [] } }, async io => {
@@ -2080,7 +2087,7 @@ describe("orchestrateReflection incomplete session safety (#99)", () => {
         { role: "assistant", content: "// [cass: helpful b-old111] - the original diagnostics identified the parser defect" },
       ]);
       const config = createTestConfig({
-        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: "/__missing__/cass",
+        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: MISSING_CASS_BINARY,
         validationEnabled: false, semanticSearchEnabled: false, embeddingModel: "none",
       });
       const readEntry = async () => {
@@ -2261,7 +2268,7 @@ describe("orchestrateReflection incremental sessions (#85)", () => {
         const originalLog = readFileSync(logPath, "utf8");
         const originalPlaybook = readFileSync(env.playbookPath, "utf8");
         const config = createTestConfig({
-          playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: "/__missing__/cass",
+          playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: MISSING_CASS_BINARY,
           validationEnabled: false, semanticSearchEnabled: false,
         });
         await withEnv({ CASS_MEMORY_LLM: "none" }, async () => {
@@ -2299,7 +2306,7 @@ describe("orchestrateReflection incremental sessions (#85)", () => {
       const originalLog = readFileSync(logPath, "utf8");
       const originalPlaybook = readFileSync(env.playbookPath, "utf8");
       const config = createTestConfig({
-        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: "/__missing__/cass",
+        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: MISSING_CASS_BINARY,
         validationEnabled: false, semanticSearchEnabled: false,
       });
       let providerCalls = 0;
@@ -2340,7 +2347,7 @@ describe("orchestrateReflection incremental sessions (#85)", () => {
           if (alias === "symbolic link") symlinkSync(sessionPath, linked);
           const address = alias === "relative path" ? path.relative(env.home, sessionPath) : linked;
           const config = createTestConfig({
-            playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: "/__missing__/cass",
+            playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: MISSING_CASS_BINARY,
             validationEnabled: false, semanticSearchEnabled: false,
           });
           const saved = () => readPlaybook(env.playbookPath).bullets as PlaybookBullet[];
@@ -2424,7 +2431,7 @@ describe("orchestrateReflection incremental sessions (#85)", () => {
         recordCount: 2, status: "failed", failures: 3, lastFailureAt: now(),
       });
       const config = createTestConfig({
-        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: "/__missing__/cass",
+        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: MISSING_CASS_BINARY,
         validationEnabled: false, semanticSearchEnabled: false,
       });
       let calls = 0;
@@ -2482,7 +2489,7 @@ describe("orchestrateReflection incremental sessions (#85)", () => {
       const config = createTestConfig({
         playbookPath: env.playbookPath,
         diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass",
+        cassPath: MISSING_CASS_BINARY,
         validationEnabled: false,
       });
 
@@ -2562,7 +2569,7 @@ describe("orchestrateReflection incremental sessions (#85)", () => {
       const config = createTestConfig({
         playbookPath: env.playbookPath,
         diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass",
+        cassPath: MISSING_CASS_BINARY,
         validationEnabled: false,
       });
       await withEnv({ CASS_MEMORY_LLM: "none" }, async () => {
@@ -2596,7 +2603,7 @@ describe("orchestrateReflection incremental sessions (#85)", () => {
       const config = createTestConfig({
         playbookPath: env.playbookPath,
         diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass",
+        cassPath: MISSING_CASS_BINARY,
         validationEnabled: false,
       });
       const prompts: string[] = [];
@@ -2640,7 +2647,7 @@ describe("orchestrateReflection incremental sessions (#85)", () => {
       const config = createTestConfig({
         playbookPath: env.playbookPath,
         diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass",
+        cassPath: MISSING_CASS_BINARY,
         validationEnabled: false,
       });
       const readEntry = async () => {
@@ -2683,7 +2690,7 @@ describe("orchestrateReflection --force on a legacy entry (#85)", () => {
       const config = createTestConfig({
         playbookPath: env.playbookPath,
         diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass",
+        cassPath: MISSING_CASS_BINARY,
         validationEnabled: false,
       });
       await withEnv({ CASS_MEMORY_LLM: "none" }, async () => {
@@ -2857,7 +2864,7 @@ describe("orchestrateReflection project-scoped rules (#81)", () => {
       const config = createTestConfig({
         playbookPath: env.playbookPath,
         diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass",
+        cassPath: MISSING_CASS_BINARY,
         validationEnabled: false,
         projectRuleRouting: "scoped",
       });
@@ -2925,7 +2932,7 @@ describe("orchestrateReflection project-scoped rules (#81)", () => {
       const config = createTestConfig({
         playbookPath: env.playbookPath,
         diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass",
+        cassPath: MISSING_CASS_BINARY,
         validationEnabled: false,
         projectRuleRouting: "repo",
       });
@@ -2977,7 +2984,7 @@ describe("orchestrateReflection project-scoped rules (#81)", () => {
       const config = createTestConfig({
         playbookPath: env.playbookPath,
         diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass",
+        cassPath: MISSING_CASS_BINARY,
         validationEnabled: false,
       });
       await withEnv({ CASS_MEMORY_LLM: "none" }, async () => {
@@ -4123,7 +4130,7 @@ async function withQueuedAutoOutcome(
     ]);
     const config = createTestConfig({
       playbookPath: env.playbookPath, diaryDir: env.diaryDir,
-      cassPath: "/__missing__/cass", validationEnabled: false, semanticSearchEnabled: false,
+      cassPath: MISSING_CASS_BINARY, validationEnabled: false, semanticSearchEnabled: false,
     });
     const outcomePath = path.join(repoPath ? path.dirname(repoPath) : path.dirname(env.playbookPath), "outcomes.jsonl");
     // A directory at the log path causes a deterministic real I/O error.
@@ -4253,7 +4260,7 @@ describe("orchestrateReflection durable outcome recovery", () => {
       }
       const defaults = createTestConfig();
       const config = createTestConfig({
-        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: "/__missing__/cass",
+        playbookPath: env.playbookPath, diaryDir: env.diaryDir, cassPath: MISSING_CASS_BINARY,
         scoring: { ...defaults.scoring, minFeedbackForActive: owner === "same workspace" ? 1 : 99, minHelpfulForProven: 99 },
         sanitization: { ...defaults.sanitization, enabled: true, extraPatterns: ["RUN_PRIVATE"] },
       });
@@ -4516,7 +4523,7 @@ describe("orchestrateReflection durable outcome recovery", () => {
       const blockedPlaybook = path.join(env.home, ".cass", "playbook.yaml");
       const config = createTestConfig({
         playbookPath: env.playbookPath, diaryDir: env.diaryDir,
-        cassPath: "/__missing__/cass", validationEnabled: false,
+        cassPath: MISSING_CASS_BINARY, validationEnabled: false,
       });
       const before = readFileSync(env.playbookPath, "utf8");
       await withEnv({ CASS_MEMORY_LLM: "none" }, async () => {
