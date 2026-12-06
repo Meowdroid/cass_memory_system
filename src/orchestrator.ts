@@ -599,8 +599,13 @@ export async function orchestrateReflection(
               normalizeWorkspacePath(review.workspace) !== configWorkspace) continue;
           const originalPath = sessionPathFor(review.sessionId);
           const prior = processedSession(originalPath);
-          if (!prior || prior.status === "failed" || prior.recordCount === undefined ||
+          if (!prior || prior.recordCount === undefined ||
               (!prior.recordPrefixSha256 && !prior.nativePrefixSha256)) continue;
+          // A failed review attempt does not erase the previously accepted
+          // source or its pending independent correction. Respect the existing
+          // bounded retry/cooldown policy before rediscovering it.
+          if (prior.status === "failed" &&
+              classifySessionForReflection(prior, {}, retryPolicy, Date.now()) === "skip") continue;
           const checkpoint = Date.parse(prior.processedAt);
           const reviewed = Date.parse(review.recordedAt);
           if (Number.isFinite(checkpoint) && Number.isFinite(reviewed) && reviewed > checkpoint) {
@@ -636,7 +641,7 @@ export async function orchestrateReflection(
             classify: (s) => {
               const sessionPath = sessionPathFor(s.path);
               const entry = processedSession(sessionPath);
-              if (entry && entry.status !== "failed" && newlyReviewedSessions.has(sessionPath)) {
+              if (entry && newlyReviewedSessions.has(sessionPath)) {
                 return "new";
               }
               const canResume =
@@ -834,7 +839,7 @@ export async function orchestrateReflection(
         if (malformedLines > 0) {
           throw new Error(`Incomplete JSONL transcript: ${malformedLines} malformed record(s); retry after the transcript is repaired`);
         }
-        if (newlyReviewedSessions.has(sessionPath) && priorDone && watermark !== undefined && records) {
+        if (newlyReviewedSessions.has(sessionPath) && watermark !== undefined && records) {
           // A late outcome is new *metadata*, not permission to replace
           // accepted source evidence. A full review deliberately bypasses
           // incremental slicing, so it must separately verify the original
