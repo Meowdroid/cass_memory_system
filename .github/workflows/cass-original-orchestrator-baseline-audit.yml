@@ -1,0 +1,35 @@
+name: CASS baseline original broader orchestrator expectations audit
+on:
+  push:
+    branches: [experiment/cass-unbriefed-baseline-audit-20261206]
+    paths:
+      - '.github/workflows/cass-original-orchestrator-baseline-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  original:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - run: bun install --frozen-lockfile
+      - name: Original 8adaf40 pre-change broad full suite as baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object src/outcome.ts)" = "b8a5c6085756ef9e657f911ce10c7b5d7182b051"
+          test "$(git hash-object src/orchestrator.ts)" = "574467676d68b35531560c9f4dfa8866d88c4aa9"
+          set +e
+          bun test test/orchestrator.test.ts test/outcome.test.ts test/outcome-cli-no-feedback-durable.test.ts --timeout 120000 > original-suite.log 2>&1
+          rc=$?
+          set -e
+          grep -E '^\(fail\)|^[[:space:]]+[0-9]+ (pass|fail|skip)' original-suite.log || true
+          echo "ORIGINAL_PRE_CHANGE_BASELINE_EXIT=$rc"
+          grep -Eq '([1-9][0-9]* fail)' original-suite.log
+          echo "BASELINE_PREEXISTING_FAILURES_IN_OLD_TEST_CONTRACT_VERIFIED"
