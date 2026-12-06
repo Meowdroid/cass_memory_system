@@ -185,16 +185,24 @@ function nativePrefixHash(source: OpenCodeV2Source, records: unknown[], count = 
   return hash.digest("hex");
 }
 
+function recordPrefixHash(records: unknown[], count = records.length): string {
+  const hash = createHash("sha256");
+  hash.update("cass-structured-record-prefix-v1\\n");
+  for (let i = 0; i < count; i++) hash.update(JSON.stringify(records[i]) + "\\n");
+  return hash.digest("hex");
+}
+
 function nativeSessionIdHash(source: OpenCodeV2Source): string {
   // Native session IDs survive filename changes; metadata edits must not
   // turn the same session into independent evidence in this scoped ledger.
   return createHash("sha256").update("opencode-native-session-v1\n" + source.sessionID).digest("hex");
 }
 
-function watermarkFor(records: unknown[], source?: OpenCodeV2Source): Pick<ProcessedEntry, "recordCount" | "lastRecordHash" | "nativePrefixSha256" | "nativeSessionIdSha256"> {
+function watermarkFor(records: unknown[], source?: OpenCodeV2Source): Pick<ProcessedEntry, "recordCount" | "lastRecordHash" | "recordPrefixSha256" | "nativePrefixSha256" | "nativeSessionIdSha256"> {
   return {
     recordCount: records.length,
     ...(records.length ? { lastRecordHash: hashRecord(records[records.length - 1]) } : {}),
+    recordPrefixSha256: recordPrefixHash(records),
     ...(source ? {
       nativePrefixSha256: nativePrefixHash(source, records),
       nativeSessionIdSha256: nativeSessionIdHash(source),
@@ -591,7 +599,8 @@ export async function orchestrateReflection(
               normalizeWorkspacePath(review.workspace) !== configWorkspace) continue;
           const originalPath = sessionPathFor(review.sessionId);
           const prior = processedSession(originalPath);
-          if (!prior || prior.status === "failed" || prior.recordCount === undefined) continue;
+          if (!prior || prior.status === "failed" || prior.recordCount === undefined ||
+              (!prior.recordPrefixSha256 && !prior.nativePrefixSha256)) continue;
           const checkpoint = Date.parse(prior.processedAt);
           const reviewed = Date.parse(review.recordedAt);
           if (Number.isFinite(checkpoint) && Number.isFinite(reviewed) && reviewed > checkpoint) {
@@ -834,6 +843,10 @@ export async function orchestrateReflection(
               (watermark > 0 && (!prior?.lastRecordHash ||
                 hashRecord(records[watermark - 1]) !== prior.lastRecordHash))) {
             throw new Error("Previously reviewed transcript boundary changed; restore the accepted original evidence");
+          }
+          if (prior?.recordPrefixSha256 &&
+              recordPrefixHash(records, watermark) !== prior.recordPrefixSha256) {
+            throw new Error("Previously reviewed transcript prefix changed; restore the accepted original evidence");
           }
           if (prior?.nativePrefixSha256 &&
               (!openCodeSource ||
