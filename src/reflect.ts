@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { type LLMIO, REFLECTOR_PLAYBOOK_CHARS, reflectorSessionEvidence, resolveEffectiveLLMConfig, runReflector, usesJsonModeFallback } from "./llm.js";
+import type { OutcomeRecord } from "./outcome.js";
 import { extractRuleIdsFromTranscript } from "./outcome.js";
 import { getActiveBullets, isAntiPattern } from "./playbook.js";
 import {
@@ -459,6 +460,7 @@ export async function reflectOnSession(
   config: Config,
   io?: LLMIO,
   sessionContent?: string,
+  reviewedOutcome?: OutcomeRecord,
 ): Promise<ReflectionResult> {
   log(`Reflecting on diary ${diary.id}...`);
 
@@ -580,6 +582,7 @@ export async function reflectOnSession(
         proposedRuleTexts(allDeltas),
         sessionContent,
         isAudit,
+        reviewedOutcome,
       );
 
       // `output.deltas` are strict-mode LLM deltas (see issue #44) — null
