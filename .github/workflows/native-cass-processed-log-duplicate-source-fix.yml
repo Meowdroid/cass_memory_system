@@ -1,4 +1,4 @@
-name: CASS ProcessedLog source integrity: original Linux 66 and Windows targeted 3
+name: "CASS ProcessedLog integrity original Linux 66 and Windows targeted 3"
 on:
   push:
     branches: [experiment/cass-processed-log-duplicate-key-source-fix-20261206]
