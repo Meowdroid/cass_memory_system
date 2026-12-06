@@ -373,6 +373,15 @@ The CLI **durably saves every valid original outcome before considering rule fee
 including a failed session without a logged briefing and an automatic success for which
 only displayed rules are known. A shown-only result returns `recorded: true`, its stable
 `outcomeId`, and `feedbackRecorded: false`, instead of disappearing from the outcome log.
+The native `cm reflect` flow applies the same retention boundary: after a real
+session's source and workspace are admitted, its auto-classified outcome is
+recorded even when the transcript contains **zero previously known rule IDs**.
+It keeps `rulesUsed: []` and `autoGraded: true` so no rule receives
+unwarranted positive or negative feedback; neither the diary classification
+nor the saved record proves that external tests passed. An identical replay
+does not append another event. Native self-inference transcripts, missing
+workspace authorization and failed reflection do not qualify for recording.
+
 `--workspace` defaults to the current directory; pass the same project used for context retrieval. Each new
 record retains its workspace, event ID, and the playbook owning each rule, so
 replaying the log from another directory cannot redirect feedback. Replaying an
