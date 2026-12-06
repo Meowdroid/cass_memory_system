@@ -1,7 +1,7 @@
-name: CASS entire reflection suite native Linux source safety
+name: CASS Windows canonical fixture full reflection diagnostic
 on:
   push:
-    branches: [experiment/cass-legacy-feedback-regression-reconcile-20261206, opencode-native-memory]
+    branches: [experiment/cass-win-realpath-fixture-20261206]
     paths:
       - '.github/workflows/native-cass-reflection-all.yml'
       - 'test/orchestrator.test.ts'
@@ -10,11 +10,7 @@ permissions:
   contents: read
 jobs:
   native:
-    # The original broad orchestrator suite is POSIX-scoped: the untouched
-    # Windows baseline already has 47 failures (native path and CLI discovery).
-    # Do not claim those as green, or hide them behind continue-on-error.
-    # A separate native 336-case Windows original-source cohort remains gated.
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     timeout-minutes: 16
     steps:
       - uses: actions/checkout@v4
