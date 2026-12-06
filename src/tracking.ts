@@ -319,6 +319,10 @@ export async function loadUsageEvents(options?: {
   for (const line of lines) {
     try {
       const event = JSON.parse(line) as UsageEvent;
+      // Usage events are untrusted JSONL too: last-wins duplicate keys could
+      // fabricate feedback, commands, or reflection statistics. Skip only
+      // ambiguous records; preserve valid events on both sides of them.
+      if (yaml.parseDocument(line, { uniqueKeys: true }).errors.length > 0) continue;
       events.push(event);
     } catch {}
   }
