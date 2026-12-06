@@ -1,4 +1,4 @@
-name: Native CASS CLI no-feedback outcome durability original RED
+name: Native CASS CLI no-feedback outcome durability GREEN
 on:
   push:
     branches: [experiment/cass-outcome-no-feedback-durability-20261206]
@@ -25,16 +25,7 @@ jobs:
         with:
           bun-version: '1.4.5'
       - run: bun install --frozen-lockfile
-      - name: Frozen actual CLI path original RED
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git hash-object src/commands/outcome.ts)" = "df4574767d48d9d8e66ab08ee54bff738d4224aa"
-          set +e
-          bun test test/outcome-cli-no-feedback-durable.test.ts --timeout 120000 > cli-red.log 2>&1
-          rc=$?
-          set -e
-          cat cli-red.log
-          test "$rc" -ne 0
-          grep -Eq '2 fail|1 fail' cli-red.log
-          echo "NATIVE_CASS_CLI_UNSCORED_OUTCOME_PERSISTENCE_ORIGINAL_RED"
+      - name: Original native CLI path + outcome and source safety regressions
+        run: bun test test/outcome-cli-no-feedback-durable.test.ts test/outcome-command.test.ts test/outcome-apply.test.ts test/outcome-shown-rule-harm.test.ts test/outcome.test.ts --timeout 120000
+      - name: TypeScript strict
+        run: bun run typecheck
