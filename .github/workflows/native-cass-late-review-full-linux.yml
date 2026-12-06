@@ -1,0 +1,27 @@
+name: CASS late reviewed original full native reflection regression on Linux
+on:
+  push:
+    branches: [experiment/cass-late-review-autonomous-reflect-20261206]
+    paths:
+      - '.github/workflows/native-cass-late-review-full-linux.yml'
+      - 'src/orchestrator.ts'
+      - 'test/reflection-late-reviewed-no-force.test.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-original:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - run: bun install --frozen-lockfile
+      - name: Entire prior core native reflection plus tested outcome and no-force correction
+        run: bun test test/orchestrator.test.ts test/outcome.test.ts test/outcome-cli-no-feedback-durable.test.ts test/automatic-no-rule-outcome.test.ts test/reflection-reviewed-outcome.test.ts test/reflection-late-reviewed-no-force.test.ts --timeout 120000
+      - name: Native strict TypeScript
+        run: bun run typecheck
