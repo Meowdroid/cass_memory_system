@@ -4320,134 +4320,96 @@ describe("orchestrateReflection durable outcome recovery", () => {
     }, { inlineFeedback: true });
   });
 
-  test("retries an interrupted acknowledgement without duplicating the persisted record or feedback", async () => {
+  test("retries interrupted acknowledgement without duplicating the unscored source record", async () => {
     await withQueuedAutoOutcome(async ({ env, config, io, sessionPath, logPath, outcomePath, entry, reflectorCalls }) => {
       const original = (await entry()).pendingOutcomes;
       renameSync(outcomePath, `${outcomePath}.blocked-directory`);
       const interrupted = await withLock(logPath, () => orchestrateReflection(config, { session: sessionPath, io }));
       expect(interrupted.errors.some(message => message.includes("acknowledgement failed"))).toBe(true);
       expect((await entry()).pendingOutcomes).toEqual(original);
-      expect(readPlaybook(env.playbookPath).bullets[0].helpfulCount).toBe(1);
+      expect(readPlaybook(env.playbookPath).bullets[0].helpfulCount).toBe(0);
 
       const retried = await orchestrateReflection(config, { session: sessionPath, io });
       expect(retried.errors).toEqual([]);
       expect(retried.autoOutcome?.feedbackApplied).toBe(0);
       expect((await entry()).pendingOutcomes).toEqual([]);
-      expect(readPlaybook(env.playbookPath).bullets[0].helpfulCount).toBe(1);
+      expect(readPlaybook(env.playbookPath).bullets[0].helpfulCount).toBe(0);
       expect(readFileSync(outcomePath, "utf8").trim().split("\n")).toHaveLength(1);
       expect(reflectorCalls()).toBe(1);
     });
   });
 
-  test.skipIf(process.platform === "win32")("keeps queued feedback until a visible replacement and its duplicate replay are durably flushed", async () => {
+  test("shown-only queued outcomes cannot write a playbook even when replaying the original event", async () => {
     await withQueuedAutoOutcome(async ({ env, config, io, sessionPath, outcomePath, entry, reflectorCalls }) => {
-      const originalPending = (await entry()).pendingOutcomes!;
+      const source = (await entry()).pendingOutcomes![0]!;
       renameSync(outcomePath, `${outcomePath}.blocked-directory`);
-      const originalOpen = fs.open.bind(fs);
+      const before = readFileSync(env.playbookPath, "utf8");
       const originalRename = fs.rename.bind(fs);
-      const restoreHandles: Array<() => void> = [];
-      let phase: "replacement" | "duplicate" | "healthy" = "replacement";
-      let replaced = false;
-      let directoryFailures = 0;
-      let duplicateFailures = 0;
-      const renameSpy = spyOn(fs, "rename").mockImplementation(async (from, to) => {
-        await originalRename(from, to);
-        if (String(to) === env.playbookPath) replaced = true;
-      });
-      const openSpy = spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
-        const handle = await originalOpen(...args);
-        const directoryFailure = phase === "replacement" && replaced && String(args[0]) === path.dirname(env.playbookPath);
-        const duplicateFailure = phase === "duplicate" && String(args[0]) === env.playbookPath;
-        if (directoryFailure || duplicateFailure) {
-          const syncSpy = spyOn(handle, "sync").mockImplementation(async () => {
-            if (directoryFailure) {
-              directoryFailures++;
-              throw new Error("injected feedback replacement directory flush failure");
-            }
-            duplicateFailures++;
-            throw new Error("injected duplicate feedback file flush failure");
-          });
-          restoreHandles.push(() => syncSpy.mockRestore());
+      let prohibitedWrites = 0;
+      const trap = spyOn(fs, "rename").mockImplementation(async (from, to) => {
+        if (String(to) === env.playbookPath) {
+          prohibitedWrites++;
+          throw new Error("shown-only auto-outcome must not rewrite playbook");
         }
-        return handle;
+        return originalRename(from, to);
       });
       try {
-        const interrupted = await orchestrateReflection(config, { session: sessionPath, io });
-        expect(directoryFailures).toBe(1);
-        expect(interrupted.errors.some(message => message.includes("replacement directory flush failure"))).toBe(true);
-        expect((await entry()).pendingOutcomes).toEqual(originalPending);
-        expect(readPlaybook(env.playbookPath).bullets[0].helpfulCount).toBe(1);
-        const visible = readFileSync(env.playbookPath, "utf8");
-
-        phase = "duplicate";
-        const unflushed = await orchestrateReflection(config, { session: sessionPath, io });
-        expect(duplicateFailures).toBe(1);
-        expect(unflushed.errors.some(message => message.includes("duplicate feedback file flush failure"))).toBe(true);
-        expect((await entry()).pendingOutcomes).toEqual(originalPending);
-        expect(readFileSync(env.playbookPath, "utf8")).toBe(visible);
-        expect(reflectorCalls()).toBe(1);
-
-        phase = "healthy";
-        await recordFeedback("b-global1", {
-          helpful: true, session: "manual-between-outcome-retries", workspace: env.home,
-        });
-        const withNewMark = readFileSync(env.playbookPath, "utf8");
-        const recovered = await orchestrateReflection(config, { session: sessionPath, io });
-        expect(recovered.errors).toEqual([]);
-        expect(recovered.sessionsProcessed).toBe(0);
-        expect(recovered.autoOutcome?.feedbackApplied).toBe(0);
+        const replay = await orchestrateReflection(config, { session: sessionPath, io });
+        expect(replay.errors).toEqual([]);
+        expect(replay.autoOutcome?.outcomesRecorded).toBe(1);
+        expect(replay.autoOutcome?.feedbackApplied).toBe(0);
         expect((await entry()).pendingOutcomes).toEqual([]);
-        expect(readFileSync(env.playbookPath, "utf8")).toBe(withNewMark);
-        const bullet = readPlaybook(env.playbookPath).bullets[0] as PlaybookBullet;
-        expect(bullet.helpfulCount).toBe(2);
-        expect(bullet.feedbackEvents.filter(event => event.outcomeId === originalPending[0]!.id)).toHaveLength(1);
-        expect(bullet.feedbackEvents.filter(event => event.sessionPath === "manual-between-outcome-retries")).toHaveLength(1);
-        expect(readFileSync(outcomePath, "utf8").trim().split("\n")).toHaveLength(1);
+        expect(readFileSync(env.playbookPath, "utf8")).toBe(before);
+        const saved = readFileSync(outcomePath, "utf8").trim().split("\n").map(line => JSON.parse(line));
+        expect(saved).toHaveLength(1);
+        expect(saved[0]).toMatchObject({ id: source.id, autoGraded: true });
         expect(reflectorCalls()).toBe(1);
       } finally {
-        openSpy.mockRestore();
-        renameSpy.mockRestore();
-        for (const restore of restoreHandles) restore();
+        trap.mockRestore();
       }
-    });
-  });
-
-  test("keeps both playbooks unchanged until a locked outcome destination can be retried", async () => {
-    await withQueuedAutoOutcome(async ({ env, config, io, sessionPath, outcomePath, repoPath, entry, reflectorCalls }) => {
-      const originalPending = (await entry()).pendingOutcomes!;
-      const beforeGlobal = readFileSync(env.playbookPath, "utf8");
-      const beforeRepo = readFileSync(repoPath!, "utf8");
-      renameSync(outcomePath, `${outcomePath}.blocked-directory`);
-      const interrupted = await withLock(repoPath!, () => orchestrateReflection(config, { session: sessionPath, io }));
-      expect(interrupted.errors.some(message => message.includes("Auto-outcome recovery failed"))).toBe(true);
-      // Destination locks are acquired before batch preflight or any feedback
-      // write. Contention must preserve both images and the exact queued event.
-      expect(interrupted.autoOutcome?.feedbackApplied).toBe(0);
-      expect(readFileSync(env.playbookPath, "utf8")).toBe(beforeGlobal);
-      expect(readFileSync(repoPath!, "utf8")).toBe(beforeRepo);
-      expect(readPlaybook(env.playbookPath).bullets[0].helpfulCount).toBe(0);
-      expect(readPlaybook(repoPath!).bullets[0].helpfulCount).toBe(0);
-      expect((await entry()).pendingOutcomes).toEqual(originalPending);
-
-      const recovered = await orchestrateReflection(config, { session: sessionPath, io });
-      expect(recovered.errors).toEqual([]);
-      expect(recovered.autoOutcome?.feedbackApplied).toBe(2);
-      expect(readPlaybook(env.playbookPath).bullets[0].helpfulCount).toBe(1);
-      expect(readPlaybook(repoPath!).bullets[0].helpfulCount).toBe(1);
-      for (const target of [env.playbookPath, repoPath!]) {
-        const bullet = readPlaybook(target).bullets[0] as PlaybookBullet;
-        expect(bullet.feedbackEvents.filter(event => event.outcomeId === originalPending[0]!.id)).toHaveLength(1);
-      }
-      expect((await entry()).pendingOutcomes).toEqual([]);
-      expect(readFileSync(outcomePath, "utf8").trim().split("\n")).toHaveLength(1);
-      expect(reflectorCalls()).toBe(1);
-
+      expect(prohibitedWrites).toBe(0);
+      // A separately reviewed manual mark is still allowed, without
+      // retroactive fabricated feedback from the auto-graded session.
+      await recordFeedback("b-global1", {
+        helpful: true, session: "independently-reviewed-outcome", workspace: env.home,
+      });
+      const bullet = readPlaybook(env.playbookPath).bullets[0] as PlaybookBullet;
+      expect(bullet.helpfulCount).toBe(1);
+      expect(bullet.feedbackEvents.filter(event => event.outcomeId === source.id)).toHaveLength(0);
+      expect(bullet.feedbackEvents.filter(event => event.sessionPath === "independently-reviewed-outcome")).toHaveLength(1);
       const again = await orchestrateReflection(config, { session: sessionPath, io });
       expect(again.errors).toEqual([]);
       expect(again.autoOutcome).toBeUndefined();
-      expect(readPlaybook(env.playbookPath).bullets[0].helpfulCount).toBe(1);
-      expect(readPlaybook(repoPath!).bullets[0].helpfulCount).toBe(1);
+      expect(readFileSync(outcomePath, "utf8").trim().split("\n")).toHaveLength(1);
       expect(reflectorCalls()).toBe(1);
+    });
+  });
+
+  test("recovers the queued unscored original outcome while unrelated playbook is locked", async () => {
+    await withQueuedAutoOutcome(async ({ env, config, io, sessionPath, outcomePath, repoPath, entry, reflectorCalls }) => {
+      const source = (await entry()).pendingOutcomes![0]!;
+      const globalBefore = readFileSync(env.playbookPath, "utf8");
+      const repoBefore = readFileSync(repoPath!, "utf8");
+      renameSync(outcomePath, `${outcomePath}.blocked-directory`);
+      // No automatic rule votes means a locked repo playbook is not a
+      // dependency for persisting the original result into its own log.
+      const delivered = await withLock(repoPath!, () => orchestrateReflection(config, { session: sessionPath, io }));
+      expect(delivered.errors).toEqual([]);
+      expect(delivered.autoOutcome?.outcomesRecorded).toBe(1);
+      expect(delivered.autoOutcome?.feedbackApplied).toBe(0);
+      expect((await entry()).pendingOutcomes).toEqual([]);
+      expect(readFileSync(env.playbookPath, "utf8")).toBe(globalBefore);
+      expect(readFileSync(repoPath!, "utf8")).toBe(repoBefore);
+      const recorded = readFileSync(outcomePath, "utf8").trim().split("\n").map(line => JSON.parse(line));
+      expect(recorded).toHaveLength(1);
+      expect(recorded[0]).toMatchObject({ id: source.id, autoGraded: true });
+      expect(reflectorCalls()).toBe(1);
+      const again = await orchestrateReflection(config, { session: sessionPath, io });
+      expect(again.errors).toEqual([]);
+      expect(again.autoOutcome).toBeUndefined();
+      expect(readFileSync(outcomePath, "utf8").trim().split("\n")).toHaveLength(1);
+      expect(readFileSync(env.playbookPath, "utf8")).toBe(globalBefore);
+      expect(readFileSync(repoPath!, "utf8")).toBe(repoBefore);
     }, { repoRule: true });
   });
 
