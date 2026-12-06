@@ -738,6 +738,26 @@ describe("outcome recovery ownership", () => {
 });
 
 describe("loadOutcomes", () => {
+  it("does not accept a duplicate-key persisted receipt as idempotent write evidence", async () => {
+    await withTempCassHome(async env => {
+      const config = createTestConfig({ playbookPath: env.playbookPath });
+      const original = await prepareOutcome({
+        sessionId: "owner-session", workspace: env.home,
+        outcome: "failure", rulesUsed: [],
+      }, config);
+      await fs.mkdir(path.dirname(original.path), { recursive: true });
+      const ambiguous = JSON.stringify(original).replace(
+        `"id":"${original.id}"`,
+        `"id":"other-id","id":"${original.id}"`,
+      );
+      expect(ambiguous).toContain('"id":"other-id"');
+      await fs.writeFile(original.path, ambiguous + "\\n");
+      await expect(persistOutcomeRecord(original, config)).rejects.toThrow(/ambiguous duplicate/);
+      expect(await fs.readFile(original.path, "utf8")).toBe(ambiguous + "\\n");
+    }, "outcome-duplicate-idempotence");
+  });
+
+
   it("fails closed on duplicate persisted outcome source and feedback keys", async () => {
     await withTempCassHome(async env => {
       const config = createTestConfig({ playbookPath: env.playbookPath });
