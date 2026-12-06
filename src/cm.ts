@@ -933,7 +933,7 @@ export function createProgram(argv: string[] = process.argv): Command {
   // --- Outcome ---
   program
     .command("outcome")
-    .description("Record implicit feedback from a session outcome for shown rules")
+    .description("Record a session outcome, preserving shown rules without automatic feedback")
     .argument("<status>", "Outcome status: success|failure|mixed|partial")
     .argument("[rules]", "Comma-separated rule IDs used (omit to use the session's logged briefing)")
     .option("--request-id <key>", "Reuse this submission ID when retrying after a lost response")
