@@ -1015,6 +1015,11 @@ export const ProcessedEntrySchema = z.object({
   // Hash of the last reflected record; a mismatch means the file was
   // rewritten, so the watermark cannot be trusted.
   lastRecordHash: z.string().optional(),
+  // A full accepted-prefix digest for every newly reflected structured
+  // transcript. Late independent reviews must not reinterpret earlier turns.
+  // Older ledgers without this digest are retained but require explicit
+  // admission rather than automatic aged-out review.
+  recordPrefixSha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   // Original OpenCode exports require exact provenance and full accepted
   // prefix identity, not a normalized last-record content hash.
   nativePrefixSha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
