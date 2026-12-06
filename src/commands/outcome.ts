@@ -219,30 +219,9 @@ export async function outcomeCommand(flags: {
     });
     return;
   }
-  // Grade the frozen briefing so shown-only rules receive the stricter automatic attribution policy.
-  const scored = scoreImplicitFeedback(prepared);
-  if (!scored || !prepared.rulesUsed?.length) {
-    const reason = prepared.rulesUsed?.length
-      ? "No implicit signal strong enough to record feedback"
-      : "No rules in a logged briefing for this session and workspace";
-    if (flags.json) {
-      printJsonResult(
-        command,
-        { feedbackRecorded: false, rulesProvided: prepared.rulesUsed ?? [],
-          ...(flags.requestId !== undefined ? { outcomeId: prepared.id } : {}) },
-        {
-          effect: false,
-          reason,
-          startedAtMs,
-        },
-      );
-      return;
-    }
-    console.error(chalk.yellow(reason));
-    return;
-  }
-
-  // 3. Record (Log)
+  // Persist the original session outcome before deciding whether a rule
+  // deserves feedback. Automatically shown rules are exposure, not causation:
+  // a scoring abstention must not erase the source observation.
   let recordedOutcome = prepared;
   try {
     if (flags.requestId === undefined) recordedOutcome = await persistOutcomeRecord(prepared, config);
@@ -256,7 +235,25 @@ export async function outcomeCommand(flags: {
     return;
   }
 
-  // 4. Apply Feedback (Learn)
+  const scored = scoreImplicitFeedback(recordedOutcome);
+  if (!scored || !recordedOutcome.rulesUsed?.length) {
+    const reason = recordedOutcome.rulesUsed?.length
+      ? "Original outcome recorded; shown-only rules lack causal attribution for feedback"
+      : "Original outcome recorded; no rules in this session's logged briefing";
+    if (flags.json) {
+      printJsonResult(
+        command,
+        { recorded: true, outcomeId: recordedOutcome.id,
+          feedbackRecorded: false, rulesProvided: recordedOutcome.rulesUsed ?? [] },
+        { effect: true, reason, startedAtMs },
+      );
+      return;
+    }
+    console.error(chalk.yellow(reason));
+    return;
+  }
+
+  // Apply separately attributable rule feedback only after durable recording.
   // The persisted record supplies stable ownership and replay identity.
   let result: Awaited<ReturnType<typeof applyOutcomeFeedback>>;
   try {
