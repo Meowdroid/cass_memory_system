@@ -9,6 +9,7 @@ on:
       - 'src/utils.ts'
       - 'src/outcome.ts'
       - 'src/commands/outcome.ts'
+      - 'src/tracking.ts'
       - 'src/orchestrator.ts'
       - 'src/reflect.ts'
       - 'src/llm.ts'
