@@ -1,0 +1,27 @@
+name: Native CASS ProcessedLog full original Linux reflection regression
+on:
+  push:
+    branches: [opencode-native-memory]
+    paths:
+      - '.github/workflows/native-cass-processed-log-full-linux.yml'
+      - 'src/tracking.ts'
+      - 'test/processed-log-duplicate-hidden-oracle.test.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - run: bun install --frozen-lockfile
+      - name: Full original native reflector and tested-source regression
+        run: bun test test/orchestrator.test.ts test/outcome.test.ts test/outcome-cli-no-feedback-durable.test.ts test/automatic-no-rule-outcome.test.ts test/reflection-reviewed-outcome.test.ts test/reflection-late-reviewed-no-force.test.ts test/tracking.test.ts test/processed-log-duplicate-hidden-oracle.test.ts --timeout 120000
+      - name: TypeScript strict
+        run: bun run typecheck
