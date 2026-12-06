@@ -79,6 +79,23 @@ describe("native CLI retains outcome even when shown-only feedback must abstain"
       });
       expect((await loadPlaybook(cfg.playbookPath)).bullets[0].helpfulCount).toBe(0);
       expect(await fs.readFile(cfg.playbookPath, "utf8")).toBe(before);
+
+      const unkeyed = Bun.spawnSync([
+        process.execPath, path.join(import.meta.dir, "../src/cm.ts"),
+        "outcome", "failure", "--session", "ses_cli_unkeyed_failure",
+        "--workspace", env.home, "--errors", "2", "--json",
+      ], { cwd: env.home, stdout: "pipe", stderr: "pipe" });
+      expect(unkeyed.exitCode).toBe(0);
+      const unkeyedResult = JSON.parse(unkeyed.stdout.toString());
+      expect(unkeyedResult.success).toBe(true);
+      expect(unkeyedResult.data.recorded).toBe(true);
+      expect(unkeyedResult.data.feedbackRecorded).toBe(false);
+      expect(unkeyedResult.data.outcomeId).not.toBe(recorded.data.outcomeId);
+      const bothEvents = await loadOutcomes(cfg, 10, env.home);
+      expect(bothEvents).toHaveLength(2);
+      expect(bothEvents.some(event => event.id === unkeyedResult.data.outcomeId
+        && event.outcome === "failure" && event.errorCount === 2)).toBe(true);
+      expect(await fs.readFile(cfg.playbookPath, "utf8")).toBe(before);
     });
   });
 
