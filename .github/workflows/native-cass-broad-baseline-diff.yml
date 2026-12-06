@@ -27,7 +27,10 @@ jobs:
           bun test test/orchestrator.test.ts test/outcome.test.ts test/outcome-cli-no-feedback-durable.test.ts --timeout 120000 >candidate.log 2>&1
           rc=$?
           set -e
-          grep -E '^\(fail\)' candidate.log | sed -E 's/^\(fail\) (.*) \[[0-9.]+ms\]$/\1/' | sort > actual.txt
+          # Bun prints failed names once at occurrence and again in summary.
+          # Count both blocks before inspecting the original 13 distinct cases.
+          test "$(grep -cE '^\(fail\)' candidate.log)" = "26"
+          grep -E '^\(fail\)' candidate.log | awk 'NR<=13' | sed -E 's/^\(fail\) (.*) \[[0-9.]+ms\]$/\1/' | sort > actual.txt
           cat > expected.txt <<'EXPECTED'
           orchestrateReflection bounded growth (#101) > archiving during reflection retains retry evidence and unapplied proposals (has proposals: %s)
           orchestrateReflection bounded growth (#101) > archiving during reflection retains retry evidence and unapplied proposals (has proposals: %s)
