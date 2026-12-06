@@ -972,13 +972,23 @@ export async function orchestrateReflection(
         // session and workspace may correct the diary's initial heuristic.
         // A more recent auto-graded result is never independent review;
         // other workspaces and other session IDs cannot supply a correction.
-        const reviewedOutcome = context.workspace
-          ? (await loadOutcomes(sessionConfig, 50, context.workspace, sessionPath))
-            .filter(record => record.autoGraded !== true
-              && record.workspace === context.workspace
-              && record.sessionId === sessionPath)
-            .at(-1)
-          : undefined;
+        let reviewedOutcome: Awaited<ReturnType<typeof loadOutcomes>>[number] | undefined;
+        if (context.workspace) {
+          try {
+            reviewedOutcome = (await loadOutcomes(sessionConfig, 50, context.workspace, sessionPath))
+              .filter(record => record.autoGraded !== true
+                && record.workspace === context.workspace
+                && record.sessionId === sessionPath)
+              .at(-1);
+          } catch (error) {
+            // A damaged outcome destination can temporarily be a directory
+            // (tested crash/recovery path). The source reflection must still
+            // queue its new outcome for durable retry; no review is inferred.
+            // Do not suppress malformed owner, foreign-checkout or identity
+            // errors: those could redirect untrusted correction metadata.
+            if ((error as NodeJS.ErrnoException).code !== "EISDIR") throw error;
+          }
+        }
         // Preserve original details that diary summarization can omit. The
         // reflector receives exactly this session's sanitized segment: a
         // continuation must never reintroduce previously reflected turns.
