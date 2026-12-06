@@ -4231,14 +4231,15 @@ describe("orchestrateReflection durable outcome recovery", () => {
           const delivered = await orchestrateReflection(config, { workspace: gamma, io });
           expect(delivered.errors).toEqual([]);
           expect(delivered.autoOutcome?.outcomesRecorded).toBe(1);
-          expect(delivered.autoOutcome?.feedbackApplied).toBe(0);
+          // Historical *explicit* feedback remains eligible for a rule vote.
+          expect(delivered.autoOutcome?.feedbackApplied).toBe(1);
           const log = new ProcessedLog(logPath);
           await log.load();
           expect(log.get(sessionPath)?.pendingOutcomes).toEqual([]);
           expect(JSON.parse(readFileSync(registryPath, "utf8")).logs).toEqual([]);
           expect(readPlaybook(env.playbookPath).metadata.totalReflections).toBe(1);
           expect(readPlaybook(env.playbookPath).metadata.totalSessionsProcessed).toBe(1);
-          expect(readPlaybook(env.playbookPath).bullets[0].helpfulCount).toBe(0);
+          expect(readPlaybook(env.playbookPath).bullets[0].helpfulCount).toBe(1);
           const recorded = readFileSync(prepared.path, "utf8");
           expect(recorded.trim().split("\n")).toHaveLength(1);
           expect(JSON.parse(recorded)).toMatchObject({ id: prepared.id, recordedAt: prepared.recordedAt });
@@ -4291,8 +4292,10 @@ describe("orchestrateReflection durable outcome recovery", () => {
 
       const result = await orchestrateReflection(config, { session: sessionPath });
       expect(result.errors).toEqual([]);
-      expect(result.autoOutcome?.feedbackApplied).toBe(0);
-      expect(readPlaybook(env.playbookPath).bullets[0].maturity).toBe("candidate");
+      // This legacy pending envelope is explicitly attributed, unlike
+      // autoGraded results inferred from context exposure.
+      expect(result.autoOutcome?.feedbackApplied).toBe(1);
+      expect(readPlaybook(env.playbookPath).bullets[0].maturity).toBe("established");
       const recorded = JSON.parse(readFileSync(prepared.path, "utf8").trim());
       expect(recorded.task).not.toContain("RUN_PRIVATE");
       if (owner === "recorded project") expect(recorded.task).not.toContain("TARGET_PRIVATE");
