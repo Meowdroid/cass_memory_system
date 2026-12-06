@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
+import yaml from "yaml";
 import { assertInputLimits, assertTextSize, formatValidationIssues, InputLimitError, PLAYBOOK_INPUT_LIMITS } from "./input-limits.js";
 import { sanitize } from "./sanitize.js";
 import { OutcomeRecordSchema, ProcessedEntrySchema, type ProcessedEntry } from "./types.js";
@@ -565,6 +566,16 @@ export class ProcessedLog {
             // before parsing just like ordinary persisted playbook input.
             assertTextSize(line, PLAYBOOK_INPUT_LIMITS.maxBytes, this.logPath);
             const entry = JSON.parse(line);
+            // JSON.parse silently keeps the LAST value of a duplicate object
+            // field, including nested recovery queues and escaped key aliases.
+            // The native YAML parser (already a dependency) retains key nodes
+            // and rejects duplicates; JSON.parse above still owns strict JSON
+            // syntax and final value types. Never reinterpret ambiguous source
+            // ownership or pending work as a valid replay event.
+            const syntax = yaml.parseDocument(line, { uniqueKeys: true, maxAliasCount: 0 });
+            if (syntax.errors.length > 0) {
+              throw new PendingOutcomeRecoveryError("Processed log contains ambiguous or malformed JSON object fields");
+            }
             assertInputLimits(entry, PLAYBOOK_INPUT_LIMITS, this.logPath);
             if (entry && typeof entry === "object" && Object.hasOwn(entry, "reflectionCommit")) {
               // Validate the entire batch before applying any watermark or
