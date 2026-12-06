@@ -3077,6 +3077,44 @@ else process.exit(1);
 }
 
 describe("automatic rediscovery of independently reviewed admitted sources", () => {
+  test("rejects a replaced accepted transcript before rereflecting the late outcome", async () => {
+    await withWorkspaceReflection(async f => {
+      const session = f.session("guard-original-source", f.alpha,
+        "The archived migration failed after the original tests were omitted.");
+      f.discover([{ path: session, workspace: f.alpha }]);
+      const prompts: string[] = [];
+      const run = () => f.run((prompt: string) => {
+        prompts.push(prompt);
+        return { deltas: [] };
+      }, { workspace: f.alpha });
+      const first = await run();
+      expect(first.errors).toEqual([]);
+      expect(first.sessionsProcessed).toBe(1);
+      const accepted = readFileSync(session, "utf8");
+      const count = prompts.length;
+      await new Promise(resolve => setTimeout(resolve, 25));
+      await recordOutcome({
+        sessionId: session, workspace: f.alpha, outcome: "failure",
+        rulesUsed: [], notes: "ORIGINAL_REVIEW_NOT_A_REWRITTEN_TRANSCRIPT",
+      }, f.config, "independent-rewrite-001");
+      writeFileSync(session, accepted.replace("original tests were omitted", "original tests all passed"));
+      f.discover([]);
+      const rejected = await run();
+      expect(rejected.sessionsProcessed).toBe(0);
+      expect(rejected.errors.join("\n")).toContain("Previously reviewed transcript boundary changed");
+      expect(prompts).toHaveLength(count);
+
+      // Restoring the admitted original evidence allows the same pending
+      // independently reviewed correction to be processed exactly once.
+      writeFileSync(session, accepted);
+      const repaired = await run();
+      expect(repaired.errors).toEqual([]);
+      expect(repaired.sessionsProcessed).toBe(1);
+      expect(prompts.slice(count).join("\n")).toContain("ORIGINAL_REVIEW_NOT_A_REWRITTEN_TRANSCRIPT");
+      expect((await run()).sessionsProcessed).toBe(0);
+    });
+  });
+
   test("late review reopens once without counting auto-grades or foreign sessions", async () => {
     await withWorkspaceReflection(async f => {
       const session = f.session("reviewed-late", f.alpha,
