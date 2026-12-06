@@ -29,20 +29,20 @@ jobs:
           set -e
           grep -E '^\(fail\)' candidate.log | sed -E 's/^\(fail\) (.*) \[[0-9.]+ms\]$/\1/' | sort > actual.txt
           cat > expected.txt <<'EXPECTED'
-orchestrateReflection bounded growth (#101) > archiving during reflection retains retry evidence and unapplied proposals (has proposals: %s)
-orchestrateReflection bounded growth (#101) > archiving during reflection retains retry evidence and unapplied proposals (has proposals: %s)
-orchestrateReflection durable outcome recovery > keeps both playbooks unchanged until a locked outcome destination can be retried
-orchestrateReflection durable outcome recovery > keeps queued feedback until a visible replacement and its duplicate replay are durably flushed
-orchestrateReflection durable outcome recovery > preserves old pending work when the transcript grows and queues the new segment separately
-orchestrateReflection durable outcome recovery > recovers an unchanged legacy entry before the no-eligible-session return
-orchestrateReflection durable outcome recovery > replays a failed outcome after repair without repeating reflection or inline feedback, and leaves dry runs unchanged
-orchestrateReflection durable outcome recovery > replays against the original repository after the caller changes working directory
-orchestrateReflection durable outcome recovery > retries an interrupted acknowledgement without duplicating the persisted record or feedback
-orchestrateReflection interrupted commit recovery > recovers after first playbook without repeating model work, feedback, counters, or outcomes
-orchestrateReflection interrupted commit recovery > recovers after later repository without repeating model work, feedback, counters, or outcomes
-orchestrateReflection interrupted commit recovery > recovers after ledger append without repeating model work, feedback, counters, or outcomes
-orchestrateReflection interrupted commit recovery > recovers after pending cleanup without repeating model work, feedback, counters, or outcomes
-EXPECTED
+          orchestrateReflection bounded growth (#101) > archiving during reflection retains retry evidence and unapplied proposals (has proposals: %s)
+          orchestrateReflection bounded growth (#101) > archiving during reflection retains retry evidence and unapplied proposals (has proposals: %s)
+          orchestrateReflection durable outcome recovery > keeps both playbooks unchanged until a locked outcome destination can be retried
+          orchestrateReflection durable outcome recovery > keeps queued feedback until a visible replacement and its duplicate replay are durably flushed
+          orchestrateReflection durable outcome recovery > preserves old pending work when the transcript grows and queues the new segment separately
+          orchestrateReflection durable outcome recovery > recovers an unchanged legacy entry before the no-eligible-session return
+          orchestrateReflection durable outcome recovery > replays a failed outcome after repair without repeating reflection or inline feedback, and leaves dry runs unchanged
+          orchestrateReflection durable outcome recovery > replays against the original repository after the caller changes working directory
+          orchestrateReflection durable outcome recovery > retries an interrupted acknowledgement without duplicating the persisted record or feedback
+          orchestrateReflection interrupted commit recovery > recovers after first playbook without repeating model work, feedback, counters, or outcomes
+          orchestrateReflection interrupted commit recovery > recovers after later repository without repeating model work, feedback, counters, or outcomes
+          orchestrateReflection interrupted commit recovery > recovers after ledger append without repeating model work, feedback, counters, or outcomes
+          orchestrateReflection interrupted commit recovery > recovers after pending cleanup without repeating model work, feedback, counters, or outcomes
+          EXPECTED
           diff -u expected.txt actual.txt
           echo "CASS_UNBRIEFED_BROADER_SUITE_REMAINS_13_PREEXISTING_RED_NOT_ACCEPTED exit=$rc"
           test "$rc" -ne 0
