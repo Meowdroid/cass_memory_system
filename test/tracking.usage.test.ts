@@ -347,7 +347,7 @@ describe("Usage Analytics Tracking", () => {
       const events = await loadUsageEvents();
       expect(events).toHaveLength(2);
       expect(events.every((event) => event.event === "command_run")).toBe(true);
-      expect(events.every((event) => event.data.command === "legitimate")).toBe(true);
+      expect(events.every((event) => event.event === "command_run" && event.data.command === "legitimate")).toBe(true);
     });
     test("handles malformed lines gracefully", async () => {
       // Write some malformed content directly
