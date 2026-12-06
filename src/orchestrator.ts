@@ -187,8 +187,8 @@ function nativePrefixHash(source: OpenCodeV2Source, records: unknown[], count = 
 
 function recordPrefixHash(records: unknown[], count = records.length): string {
   const hash = createHash("sha256");
-  hash.update("cass-structured-record-prefix-v1\\n");
-  for (let i = 0; i < count; i++) hash.update(JSON.stringify(records[i]) + "\\n");
+  hash.update("cass-structured-record-prefix-v1\n");
+  for (let i = 0; i < count; i++) hash.update(JSON.stringify(records[i]) + "\n");
   return hash.digest("hex");
 }
 
