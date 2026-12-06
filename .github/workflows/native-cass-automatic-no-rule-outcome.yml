@@ -26,7 +26,7 @@ jobs:
         with:
           bun-version: '1.4.5'
       - run: bun install --frozen-lockfile
-      - name: Native automatic outcome and original reflector regressions
-        run: bun test test/automatic-no-rule-outcome.test.ts test/orchestrator.test.ts test/outcome.test.ts test/outcome-cli-no-feedback-durable.test.ts --timeout 120000
+      - name: Native new original outcome, source attribution and CLI safety must be GREEN
+        run: bun test test/automatic-no-rule-outcome.test.ts test/outcome.test.ts test/outcome-cli-no-feedback-durable.test.ts test/outcome-command.test.ts test/outcome-apply.test.ts test/outcome-shown-rule-harm.test.ts --timeout 120000
       - name: TypeScript check
         run: bun run typecheck
