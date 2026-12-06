@@ -3601,7 +3601,15 @@ describe("orchestrateReflection session workspace ownership", () => {
       expect(result.failedSessions?.[0]?.sessionPath).toBe(failed);
       expect(result.failedSessions?.[0]?.proposedDeltas).toHaveLength(2);
       expect(result.autoOutcome?.inlineFeedbackDeltas).toBe(1);
-      expect(result.autoOutcome?.outcomesRecorded).toBe(0);
+      // The healthy original session is now retained even though its only
+      // relevant rule was already explicitly judged via inline feedback.
+      // The conflicted source session must NOT publish an outcome.
+      expect(result.autoOutcome?.outcomesRecorded).toBe(1);
+      const outcomePath = path.join(path.dirname(f.betaPath), "outcomes.jsonl");
+      const originalOutcomes = readFileSync(outcomePath, "utf8").trim().split("\n").map(row => JSON.parse(row));
+      expect(originalOutcomes).toHaveLength(1);
+      expect(originalOutcomes[0]).toMatchObject({ sessionId: healthy, rulesUsed: [], autoGraded: true });
+      expect(originalOutcomes.some(row => row.sessionId === failed)).toBe(false);
       expect(readFileSync(f.alphaPath, "utf8")).toBe(correctedAlpha);
       const beta = readPlaybook(f.betaPath);
       expect(beta.bullets[0].helpfulCount).toBe(1);
