@@ -1525,7 +1525,7 @@ describe("orchestrateReflection reflector failures (#78)", () => {
 });
 
 describe("orchestrateReflection bounded growth (#101)", () => {
-  test.each([false, true])("archiving during reflection retains retry evidence and unapplied proposals (has proposals: %s)", async hasProposals => {
+  test.each([false, true])("archiving retired sources during reflection cannot restore or credit obsolete advice (has new proposal: %s)", async hasProposals => {
     await withIsolatedHome(async env => {
       const retired = createBullet({
         id: "b-retired111", content: "Verify deployment manifest signatures before promoting a release.",
@@ -1570,48 +1570,28 @@ describe("orchestrateReflection bounded growth (#101)", () => {
               return io.generateObject(options);
             },
           };
-          const rejected = await orchestrateReflection(config, { session: sessionPath, io: interruptedIO });
-          expect(rejected.sessionsProcessed).toBe(0);
-          expect(rejected.deltasGenerated).toBe(0);
-          expect(rejected.errors).toHaveLength(1);
-          expect(rejected.errors[0]).toContain("Reflection feedback targets changed before commit");
-          expect(rejected.errors[0]).toContain(retired.id);
-          expect(rejected.failedSessions).toEqual([{
-            sessionPath, error: expect.stringContaining("No playbook changes or successful session watermarks"),
-            proposedDeltas: hasProposals ? [expect.objectContaining({
-              type: proposal.type, bullet: expect.objectContaining(proposal.bullet),
-            })] : [],
-          }]);
-          expect(rejected.autoOutcome?.outcomesRecorded ?? 0).toBe(0);
-          expect(rejected.autoOutcome?.feedbackApplied ?? 0).toBe(0);
-          expect(readFileSync(env.playbookPath, "utf8")).toBe(afterArchive);
+          const completed = await orchestrateReflection(config, { session: sessionPath, io: interruptedIO });
+          // Merely seeing a retired rule cannot create a new helpful vote.
+          // The archived source remains retired even if a valid unrelated
+          // source proposal was created from the same real session.
+          expect(completed.errors).toEqual([]);
+          expect(completed.sessionsProcessed).toBe(1);
+          expect(completed.autoOutcome?.outcomesRecorded).toBe(1);
+          expect(completed.autoOutcome?.feedbackApplied ?? 0).toBe(0);
           expect(archivePath).not.toBeNull();
           expect(readFileSync(archivePath!, "utf8")).toBe(original);
+          const current = await loadPlaybook(env.playbookPath);
+          expect(current.bullets.some(bullet => bullet.id === retired.id)).toBe(false);
+          expect(current.bullets.filter(bullet => bullet.content === proposal.bullet.content))
+            .toHaveLength(hasProposals ? 1 : 0);
+          expect(current.metadata.totalSessionsProcessed).toBe(1);
           expect(existsSync(reflectionCommitPendingPath(env.playbookPath))).toBe(false);
           await ledger.load();
-          expect(ledger.has(sessionPath)).toBe(false);
-          expect(ledger.get(sessionPath)).toMatchObject({ status: "failed", failures: 1 });
-          expect(ledger.get(sessionPath)?.recordCount).toBeUndefined();
-          expect(ledger.getPendingOutcomeEntries()).toEqual([]);
-
-          // An operator can restore the verified original to retain the rule's
-          // ongoing feedback; the failed session remains eligible exactly once.
-          writeFileSync(env.playbookPath, readFileSync(archivePath!, "utf8"));
-          const retried = await orchestrateReflection(config, { session: sessionPath, io });
-          expect(retried.errors).toEqual([]);
-          expect(retried.sessionsProcessed).toBe(1);
-          expect(retried.autoOutcome?.outcomesRecorded).toBe(1);
-          expect(retried.autoOutcome?.feedbackApplied).toBe(0);
-          const saved = await loadPlaybook(env.playbookPath);
-          expect(saved.bullets.find(bullet => bullet.id === retired.id)?.feedbackEvents).toHaveLength(2);
-          expect(saved.bullets.filter(bullet => bullet.content === proposal.bullet.content)).toHaveLength(hasProposals ? 1 : 0);
-          expect(saved.metadata.totalSessionsProcessed).toBe(1);
-          await ledger.load();
-          expect(ledger.get(sessionPath)?.status).toBeUndefined();
           expect(ledger.get(sessionPath)?.recordCount).toBe(2);
-          expect(ledger.getPendingOutcomeEntries()).toEqual([]);
+          expect(ledger.get(sessionPath)?.pendingOutcomes).toEqual([]);
+          const originalState = readFileSync(env.playbookPath, "utf8");
           expect((await orchestrateReflection(config, { session: sessionPath, io })).sessionsProcessed).toBe(0);
-          expect((await loadPlaybook(env.playbookPath)).bullets.find(bullet => bullet.id === retired.id)?.feedbackEvents).toHaveLength(2);
+          expect(readFileSync(env.playbookPath, "utf8")).toBe(originalState);
           expect(readFileSync(archivePath!, "utf8")).toBe(original);
         });
       });
