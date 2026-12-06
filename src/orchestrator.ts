@@ -629,13 +629,42 @@ export async function orchestrateReflection(
       }
     }
 
-    // An explicitly named session that was processed before is re-examined
-    // only when it can be resumed from a watermark (new turns), or with
-    // --force. A failed one is retried regardless of any cooldown.
+    // A later independent original review is new evidence even when the
+    // session transcript itself has not grown. For an explicitly named source,
+    // compare its latest source-bound declared outcome with the last completed
+    // reflection checkpoint before deciding whether this is an incremental
+    // transcript replay. Merely displayed/autoGraded rules cannot reopen it.
+    const newlyReviewedSessions = new Set<string>();
+    if (options.session && !options.force && sessions.length === 1) {
+      const sessionPath = sessions[0]!;
+      const earlier = processedSession(sessionPath);
+      const reviewedAfter = Date.parse(earlier?.processedAt ?? "");
+      if (earlier && earlier.status !== "failed" && Number.isFinite(reviewedAfter)) {
+        try {
+          const previousReviews = await loadOutcomes(config, 50, configWorkspace, sessionPath);
+          if (previousReviews.some(record =>
+            record.autoGraded !== true
+            && record.sessionId === sessionPath
+            && record.workspace === configWorkspace
+            && Date.parse(record.recordedAt) > reviewedAfter)) {
+            newlyReviewedSessions.add(sessionPath);
+          }
+        } catch (error) {
+          // A temporarily directory-shaped outcome target is an existing
+          // recoverable crash state; never reinterpret it as a review. Other
+          // errors must remain visible rather than authorizing a new replay.
+          if ((error as NodeJS.ErrnoException).code !== "EISDIR") throw error;
+        }
+      }
+    }
+
+    // An explicitly named session whose source has not changed is only
+    // revisited after independent later review, or with --force.
+    // Failed sessions continue to use their original retry policy.
     const unprocessed = sessions.filter((s) => {
       if (!options.session) return true;
       const entry = processedSession(s);
-      if (!entry || entry.status === "failed" || options.force) return true;
+      if (!entry || entry.status === "failed" || options.force || newlyReviewedSessions.has(s)) return true;
       return entry.recordCount !== undefined;
     });
     if (unprocessed.length === 0) {
@@ -703,7 +732,7 @@ export async function orchestrateReflection(
       // whole transcript) were graded by an earlier pass.
       const previouslyGraded = priorDone || watermark !== undefined;
       const discovered = discoveryInfo.get(sessionPath);
-      const forceFull = !!options.force && !!options.session;
+      const forceFull = (!!options.force && !!options.session) || newlyReviewedSessions.has(sessionPath);
       // Resume from the watermark: reflect only records added since (#85).
       const incremental = watermark !== undefined && !forceFull;
       // Size is read BEFORE exporting: growth during the export then shows up
