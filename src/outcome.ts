@@ -358,6 +358,13 @@ function outcomeIdentity(record: OutcomeRecord): string {
     task: undefined, globalPlaybookPath: undefined });
 }
 
+/** A replay or retry must never reinterpret persisted owner/identity fields. */
+function assertUnambiguousOutcomeJson(line: string): void {
+  if (yaml.parseDocument(line, { uniqueKeys: true }).errors.length > 0) {
+    throw new Error("Outcome log contains ambiguous duplicate JSON object fields");
+  }
+}
+
 /** Persist the same prepared event at most once, even after an uncertain write. */
 export async function persistOutcomeRecord(record: OutcomeRecord, config: Config): Promise<OutcomeRecord> {
   const parsed = OutcomeRecordSchema.parse(record);
@@ -376,6 +383,9 @@ export async function persistOutcomeRecord(record: OutcomeRecord, config: Config
     for await (const line of recentLogLines(parsed.path)) {
       let existing: unknown;
       try { existing = JSON.parse(line); } catch { continue; }
+      // An untrusted duplicate ID must not masquerade as an earlier durable
+      // acknowledgement in the write/retry path either.
+      assertUnambiguousOutcomeJson(line);
       if (existing && typeof existing === "object" && "id" in existing && existing.id === parsed.id) {
         const prior = OutcomeRecordSchema.parse(existing);
         if (prior.globalPlaybookPath && cleaned.globalPlaybookPath
@@ -526,9 +536,7 @@ export async function loadOutcomes(config: Config, limit = 100, workspace?: stri
       // duplicated JSON object keys (including escaped aliases). Reject the
       // entire replay rather than silently losing a correction or retargeting
       // an already accepted source. JSON.parse still validates JSON syntax.
-      if (yaml.parseDocument(line, { uniqueKeys: true }).errors.length > 0) {
-        throw new Error("Outcome log contains ambiguous duplicate JSON object fields");
-      }
+      assertUnambiguousOutcomeJson(line);
       if (sessionId !== undefined && value?.sessionId !== sessionId) continue;
       if (outcomeId !== undefined && value?.id !== outcomeId) continue;
       const parsed = OutcomeRecordSchema.safeParse(value);
