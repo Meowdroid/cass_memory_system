@@ -578,6 +578,34 @@ export async function orchestrateReflection(
       cooldownMs: (config.sessionRetryCooldownHours ?? 24) * 60 * 60 * 1000,
     };
 
+    const newlyReviewedSessions = new Set<string>();
+    if (!options.session) {
+      // The ordinary discovery classifier only notices transcript growth.
+      // A newer independent outcome can correct an ALREADY admitted session
+      // without changing its bytes. Inspect a bounded current-project review
+      // window; never admit an unseen transcript or an auto-graded guess.
+      try {
+        const recent = await loadOutcomes(config, 50, configWorkspace);
+        for (const review of recent) {
+          if (review.autoGraded === true || !review.workspace ||
+              normalizeWorkspacePath(review.workspace) !== configWorkspace) continue;
+          const originalPath = sessionPathFor(review.sessionId);
+          const prior = processedSession(originalPath);
+          if (!prior || prior.status === "failed") continue;
+          const checkpoint = Date.parse(prior.processedAt);
+          const reviewed = Date.parse(review.recordedAt);
+          if (Number.isFinite(checkpoint) && Number.isFinite(reviewed) && reviewed > checkpoint) {
+            newlyReviewedSessions.add(originalPath);
+          }
+        }
+      } catch (error) {
+        // Preserve the existing recoverable directory-shaped outcome state.
+        // Any other provenance/ledger failure must remain visible, not silently
+        // become proof of a new independent correction.
+        if ((error as NodeJS.ErrnoException).code !== "EISDIR") throw error;
+      }
+    }
+
     if (options.session) {
       sessions = [sessionPathFor(options.session)];
     } else {
@@ -599,6 +627,9 @@ export async function orchestrateReflection(
             classify: (s) => {
               const sessionPath = sessionPathFor(s.path);
               const entry = processedSession(sessionPath);
+              if (entry && entry.status !== "failed" && newlyReviewedSessions.has(sessionPath)) {
+                return "new";
+              }
               const canResume =
                 entry !== undefined && entry.status !== "failed" && entry.recordCount !== undefined;
               return classifySessionForReflection(
@@ -634,7 +665,6 @@ export async function orchestrateReflection(
     // compare its latest source-bound declared outcome with the last completed
     // reflection checkpoint before deciding whether this is an incremental
     // transcript replay. Merely displayed/autoGraded rules cannot reopen it.
-    const newlyReviewedSessions = new Set<string>();
     if (options.session && !options.force && sessions.length === 1) {
       const sessionPath = sessions[0]!;
       const earlier = processedSession(sessionPath);
