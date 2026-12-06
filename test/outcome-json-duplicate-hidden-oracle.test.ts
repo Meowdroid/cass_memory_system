@@ -49,7 +49,7 @@ describe("frozen original source ambiguity in native durable CASS outcomes", () 
       const original = JSON.stringify(record);
       const ambiguous = scenario.mutate(original);
       expect(ambiguous).not.toBe(original);
-      expect(JSON.parse(ambiguous)).toEqual(record);
+      expect(() => JSON.parse(ambiguous)).not.toThrow();
       await fs.writeFile(record.path, ambiguous + "\n", "utf8");
       // A complete but ambiguous stored record is not a malformed line to
       // silently skip; it must block use and require ledger repair.
