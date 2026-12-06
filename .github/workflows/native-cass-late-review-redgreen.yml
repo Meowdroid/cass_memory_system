@@ -1,0 +1,34 @@
+name: CASS late original outcome native reflect without --force source RED
+on:
+  push:
+    branches: [experiment/cass-late-review-autonomous-reflect-20261206]
+    paths:
+      - 'test/reflection-late-reviewed-no-force.test.ts'
+      - '.github/workflows/native-cass-late-review-redgreen.yml'
+      - 'src/orchestrator.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - run: bun install --frozen-lockfile
+      - name: Native original source late reviewed outcome behavior
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git hash-object test/reflection-late-reviewed-no-force.test.ts)" = "124c7b2fd9f6bcb0dc14bfd4b6332bee01e4c772"
+          bun test test/reflection-late-reviewed-no-force.test.ts test/reflection-reviewed-outcome.test.ts --timeout 120000
+      - run: bun run typecheck
