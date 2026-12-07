@@ -1,8 +1,10 @@
-## Permanent CI/automation policy: DSR only
+## CI/automation policy: DSR default, approved narrowly scoped GitHub G5 exception (2026-12-07)
 
-GitHub Actions must NEVER be used for ANY purpose in this project. Do not create, enable, dispatch, rerun, or rely on GitHub Actions workflows, whether they use GitHub-hosted runners or self-hosted runners registered with Actions. This is permanent policy, not a billing, quota, or outage workaround.
+DSR remains the execution path for general CI, checks, builds, releases, deployments, scheduled jobs and all non-G5 automation in this repository. Do not create or dispatch GitHub-hosted workflows or re-enable unrelated GitHub Actions. Preserve existing quality gates and original verification receipts.
 
-Use [DSR (Doodlestein Self-Releaser)](https://github.com/Dicklesworthstone/doodlestein_self_releaser) directly for CI, checks, builds, tests, releases, deployment automation, scheduled jobs, and other automation. DSR is the execution path, not a fallback after trying Actions. Existing workflow YAML may remain as input for local DSR/`act` execution; that does not authorize execution through GitHub Actions. Do not delete those definitions merely to enforce this policy. Keep all existing quality gates and evidence requirements when routing work through DSR.
+**Owner-approved exception:** the private `Meowdroid/opencode-agent-stack` repository may execute the single G5 native memory source/outcome/reflect/readback acceptance workflow `.github/workflows/g5-codex-subscription.yml` using a **repository-scoped, self-hosted** runner labelled `g5-codex-subscription`, with Codex CLI authenticated through the owner's ChatGPT subscription. This explicitly supersedes the earlier unconditional GitHub Actions ban **for this G5 route only**. It does **not** permit GitHub-hosted runners, public CASS repository runner registration, arbitrary pull request/fork workflows, general CI migration, other Actions jobs or sharing/copying Codex credentials.
+
+The runner and its Codex credentials must stay on an owner-controlled host, with a protected, trusted private workflow branch and no untrusted jobs. The CASS original source SHA, independently tested outcome, native reflection and fresh scoped readback remain mandatory evidence. A green workflow without the authentic later original OpenCode correction is not automatically G5 PASS. Never store Codex `auth.json`, tokens, or session secrets in source control, CI artifacts or GitHub Actions secrets.
 
 # AGENTS.md — cass-memory
 
