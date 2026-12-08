@@ -354,6 +354,46 @@ type LLMReflectorDelta = z.infer<typeof ReflectorOutputWithProvenanceSchema>["de
  * Provenance for additions and feedback always comes from the diary being
  * reflected on, regardless of any sourceSession echoed by a CLI provider.
  */
+/**
+ * Resolve a model's suggested evidence quote to ACTUAL original source bytes.
+ *
+ * The only permitted deviation is whitespace runs: models sometimes copy
+ * original CRLF/newlines/indentation as regular spaces. Every non-whitespace
+ * character must still match, and the selected original span must be visible
+ * in the sanitized source evidence shown to the model.
+ */
+export function verifiedOriginalEvidenceQuote(
+  source: string | undefined,
+  proposedQuote: string,
+  config: Config,
+): string | undefined {
+  if (!source) return undefined;
+  const quote = proposedQuote.trim();
+  if (quote.length < 24 || quote.length > 1000) return undefined;
+
+  const visible = reflectorSessionEvidence(source, config);
+  const escaped = (value: string): string =>
+    value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+  // Keep original exact matching as the preferred route.
+  if (source.includes(quote) && visible.includes(escaped(quote))) return quote;
+
+  // A bounded literal-token pattern may match different whitespace only.
+  if (!/\s/u.test(quote)) return undefined;
+  const tokens = quote.split(/\s+/u);
+  if (tokens.some((token) => !token)) return undefined;
+  const escapeRegex = (value: string): string =>
+    value.replace(/[.*+?^$}{()|[\]\\]/g, "\\function normalizeLLMDelta(d: LLMReflectorDelta, sessionPath: string, source: string | undefined, config: Config): PlaybookDelta | undefined {");
+  const candidates = new RegExp(tokens.map(escapeRegex).join("\\s+"), "gu");
+  let found: RegExpExecArray | null;
+  while ((found = candidates.exec(source)) !== null) {
+    const actual = found[0];
+    // Never accept a huge hidden whitespace span or truncated evidence.
+    if (actual.length <= 1000 && visible.includes(escaped(actual))) return actual;
+  }
+  return undefined;
+}
+
 function normalizeLLMDelta(d: LLMReflectorDelta, sessionPath: string, source: string | undefined, config: Config): PlaybookDelta | undefined {
   switch (d.type) {
     case "add":
@@ -400,13 +440,11 @@ function normalizeLLMDelta(d: LLMReflectorDelta, sessionPath: string, source: st
       if (correction) {
         const quote = correction.evidenceQuote.trim();
         const reasoning = correction.newReasoning.trim();
-        const escaped = quote.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-        if (quote.length < 24 || quote.length > 1000 || !reasoning || reasoning.length > 2000
-          || !source?.includes(quote) || !reflectorSessionEvidence(source, config).includes(escaped)) {
-          return undefined;
-        }
+        if (!reasoning || reasoning.length > 2000) return undefined;
+        const originalQuote = verifiedOriginalEvidenceQuote(source, quote, config);
+        if (!originalQuote) return undefined;
         provenanceCorrection = { newReasoning: reasoning, sourceSession: sessionPath,
-          evidenceSha256: createHash("sha256").update(quote, "utf8").digest("hex") };
+          evidenceSha256: createHash("sha256").update(originalQuote, "utf8").digest("hex") };
       }
       return {
         type: "replace", bulletId: d.bulletId, newContent: d.newContent,
