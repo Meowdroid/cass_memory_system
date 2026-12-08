@@ -1,0 +1,31 @@
+name: G5 native source-audit telemetry nonsecret regression
+on:
+  push:
+    branches: [experiment/g5-source-audit-diagnostics-20261208]
+    paths:
+      - src/reflect.ts
+      - test/g5-source-audit-diagnostics.test.ts
+      - .github/workflows/g5-source-audit-diagnostics.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - run: bun install --frozen-lockfile
+      - name: Original correction contract and nonsecret audit telemetry
+        run: bun test test/provenance-correction.test.ts test/g5-source-audit-diagnostics.test.ts --timeout 120000 --isolate
+      - name: Native CASS source TypeScript strict
+        run: bun run typecheck
