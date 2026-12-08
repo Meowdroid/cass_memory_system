@@ -615,10 +615,10 @@ export async function reflectOnSession(
         proposedCount: output.deltas.length,
         proposedTypes: output.deltas.map((delta) => delta.type),
         proposedReplacementIds: output.deltas
-          .filter((delta) => delta.type === "replace").map((delta) => delta.bulletId),
+          .flatMap((delta) => delta.type === "replace" ? [delta.bulletId] : []),
         proposedProvenanceIds: output.deltas
-          .filter((delta) => delta.type === "replace" && !!delta.provenanceCorrection)
-          .map((delta) => delta.bulletId),
+          .flatMap((delta) => delta.type === "replace" && !!delta.provenanceCorrection
+            ? [delta.bulletId] : []),
       });
 
       // `output.deltas` are strict-mode LLM deltas (see issue #44) — null
@@ -646,8 +646,8 @@ export async function reflectOnSession(
         validatedCount: validDeltas.length,
         rejectedBeforeCurator: output.deltas.length - validDeltas.length,
         validatedProvenanceIds: validDeltas
-          .filter((delta) => delta.type === "replace" && !!delta.provenanceCorrection)
-          .map((delta) => delta.bulletId),
+          .flatMap((delta) => delta.type === "replace" && !!delta.provenanceCorrection
+            ? [delta.bulletId] : []),
       });
       const uniqueDeltas = deduplicateDeltas(validDeltas, allDeltas);
       const duplicatesRemoved = validDeltas.length - uniqueDeltas.length;
