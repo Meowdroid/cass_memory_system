@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { createHash } from "node:crypto";
+import { appendFileSync } from "node:fs";
+import path from "node:path";
 import { type LLMIO, REFLECTOR_PLAYBOOK_CHARS, reflectorSessionEvidence, resolveEffectiveLLMConfig, runReflector, usesJsonModeFallback } from "./llm.js";
 import type { OutcomeRecord } from "./outcome.js";
 import { extractRuleIdsFromTranscript } from "./outcome.js";
@@ -467,7 +469,19 @@ export async function reflectOnSession(
   // acceptance. No transcript, rationale, evidence quote, or model prose is logged.
   const auditDiagnostic = (phase: string, details: Record<string, unknown>): void => {
     if (process.env.CASS_REFLECT_AUDIT_DIAGNOSTICS !== "1") return;
-    process.stderr.write(`CASS_REFLECT_AUDIT_DIAGNOSTIC ${JSON.stringify({ phase, ...details })}\n`);
+    const line = `CASS_REFLECT_AUDIT_DIAGNOSTIC ${JSON.stringify({ phase, ...details })}\n`;
+    process.stderr.write(line);
+    // GitHub's Windows PowerShell pipeline can lose native stderr records.
+    // Keep an opt-in bounded, source-free receipt inside the already selected
+    // private CASS home; never write to a caller-provided arbitrary path.
+    const home = process.env.CASS_MEMORY_HOME;
+    if (home?.trim()) {
+      try {
+        appendFileSync(path.join(home, "g5-source-audit-diagnostics.jsonl"), line, { encoding: "utf8" });
+      } catch {
+        // The diagnostic is observational; it must never mutate reflect semantics.
+      }
+    }
   };
 
   // Stubbed flow for subprocess E2E tests: CM_REFLECTOR_STUBS contains an array
