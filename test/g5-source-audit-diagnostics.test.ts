@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, test } from "bun:test";
 import { reflectOnSession } from "../src/reflect.js";
 import { createTestBullet, createTestConfig, createTestDiary, createTestPlaybook } from "./helpers/factories.js";
@@ -18,12 +21,15 @@ describe("opt-in original-source audit diagnostics", () => {
     });
     const diary = createTestDiary({ sessionPath: "/sessions/new.json" });
     const source = "ORIGINAL_SECRET_CANARY observed 4 tests, OK, with a stale receipt owner window.";
+    const temporaryHome = mkdtempSync(path.join(tmpdir(), "cass-g5-audit-"));
+    const oldHome = process.env.CASS_MEMORY_HOME;
     const oldDiagnostic = process.env.CASS_REFLECT_AUDIT_DIAGNOSTICS;
     const oldNeedle = process.env.CASS_REFLECT_AUDIT_NEEDLE;
     const originalWrite = process.stderr.write;
     let emitted = "";
     let calls = 0;
     try {
+      process.env.CASS_MEMORY_HOME = temporaryHome;
       process.env.CASS_REFLECT_AUDIT_DIAGNOSTICS = "1";
       process.env.CASS_REFLECT_AUDIT_NEEDLE = "ORIGINAL_SECRET_CANARY";
       process.stderr.write = ((chunk: any) => {
@@ -66,8 +72,17 @@ describe("opt-in original-source audit diagnostics", () => {
       expect(emitted).not.toContain("ORIGINAL_SECRET_CANARY");
       expect(emitted).not.toContain("A fabricated quotation");
       expect(emitted).not.toContain(target.reasoning);
+      const saved = readFileSync(path.join(temporaryHome, "g5-source-audit-diagnostics.jsonl"), "utf8");
+      expect(saved).toContain("CASS_REFLECT_AUDIT_DIAGNOSTIC ");
+      expect(saved).toContain("proposedProvenanceIds");
+      expect(saved).not.toContain("ORIGINAL_SECRET_CANARY");
+      expect(saved).not.toContain("A fabricated quotation");
+      expect(saved).not.toContain(target.reasoning);
     } finally {
       process.stderr.write = originalWrite;
+      if (oldHome === undefined) delete process.env.CASS_MEMORY_HOME;
+      else process.env.CASS_MEMORY_HOME = oldHome;
+      rmSync(temporaryHome, { recursive: true, force: true });
       if (oldDiagnostic === undefined) delete process.env.CASS_REFLECT_AUDIT_DIAGNOSTICS;
       else process.env.CASS_REFLECT_AUDIT_DIAGNOSTICS = oldDiagnostic;
       if (oldNeedle === undefined) delete process.env.CASS_REFLECT_AUDIT_NEEDLE;
