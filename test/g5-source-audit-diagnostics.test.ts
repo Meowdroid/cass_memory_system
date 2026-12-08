@@ -56,19 +56,21 @@ describe("opt-in original-source audit diagnostics", () => {
       const details = emitted.split("\n")
         .filter((line) => line.startsWith("CASS_REFLECT_AUDIT_DIAGNOSTIC "))
         .map((line) => JSON.parse(line.slice("CASS_REFLECT_AUDIT_DIAGNOSTIC ".length)));
-      expect(details.map((event: any) => event.phase)).toEqual(["preflight", "model", "validated", "model", "validated"]);
+      expect(details.map((event: any) => event.phase)).toEqual(["preflight", "quote-check", "model", "validated", "quote-check", "model", "validated"]);
       expect(details[0]).toMatchObject({
         configured: true, sourceContentPresent: true, auditPasses: 1,
         selectedRuleIds: ["b-g5-target"],
         originalEvidenceContainsNeedle: true, promptEvidenceContainsNeedle: true,
       });
-      expect(details[1]).toMatchObject({
+      expect(details[1].checks[0]).toMatchObject({ quoteBounded: true, quoteExactInSource: false, quoteExactInVisiblePrompt: false });
+      expect(details[2]).toMatchObject({
         sourceAuditPass: true, proposedCount: 1,
         proposedProvenanceIds: ["b-g5-target"],
       });
-      expect(details[2]).toMatchObject({ validatedCount: 0, rejectedBeforeCurator: 1 });
-      expect(details[3]).toMatchObject({ sourceAuditPass: false, proposedCount: 1 });
-      expect(details[4]).toMatchObject({ validatedCount: 0, rejectedBeforeCurator: 1 });
+      expect(details[3]).toMatchObject({ validatedCount: 0, rejectedBeforeCurator: 1 });
+      expect(details[4].checks[0]).toMatchObject({ quoteExactInSource: false });
+      expect(details[5]).toMatchObject({ sourceAuditPass: false, proposedCount: 1 });
+      expect(details[6]).toMatchObject({ validatedCount: 0, rejectedBeforeCurator: 1 });
       expect(emitted).not.toContain("ORIGINAL_SECRET_CANARY");
       expect(emitted).not.toContain("A fabricated quotation");
       expect(emitted).not.toContain(target.reasoning);
