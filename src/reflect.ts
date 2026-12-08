@@ -622,6 +622,33 @@ export async function reflectOnSession(
         reviewedOutcome,
       );
 
+      const proposalQuoteChecks = process.env.CASS_REFLECT_AUDIT_DIAGNOSTICS === "1"
+        ? output.deltas.flatMap((delta) => {
+            if (delta.type !== "replace" || !delta.provenanceCorrection) return [];
+            const quote = delta.provenanceCorrection.evidenceQuote.trim();
+            const reasoning = delta.provenanceCorrection.newReasoning.trim();
+            const escaped = quote.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+            const visible = reflectorSessionEvidence(sessionContent, config);
+            const normalizeWhitespace = (value: string): string => value.replace(/\s+/g, " ").trim();
+            return [{
+              targetRuleId: delta.bulletId,
+              quoteChars: quote.length,
+              quoteBounded: quote.length >= 24 && quote.length <= 1000,
+              reasoningChars: reasoning.length,
+              reasoningBounded: reasoning.length > 0 && reasoning.length <= 2000,
+              quoteExactInSource: !!sessionContent?.includes(quote),
+              quoteExactInVisiblePrompt: visible.includes(escaped),
+              quoteWhitespaceNormalizedInSource: normalizeWhitespace(sessionContent ?? "")
+                .includes(normalizeWhitespace(quote)),
+              quoteWhitespaceNormalizedInVisiblePrompt: normalizeWhitespace(visible)
+                .includes(normalizeWhitespace(escaped)),
+            }];
+          })
+        : [];
+      auditDiagnostic("quote-check", {
+        iteration: i + 1,
+        checks: proposalQuoteChecks,
+      });
       auditDiagnostic("model", {
         iteration: i + 1,
         sourceAuditPass: isAudit,
