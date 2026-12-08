@@ -383,7 +383,7 @@ export function verifiedOriginalEvidenceQuote(
   const tokens = quote.split(/\s+/u);
   if (tokens.some((token) => !token)) return undefined;
   const escapeRegex = (value: string): string =>
-    value.replace(/[.*+?^$}{()|[\]\\]/g, "\\function normalizeLLMDelta(d: LLMReflectorDelta, sessionPath: string, source: string | undefined, config: Config): PlaybookDelta | undefined {");
+    value.replace(/[.*+?^$}{()|[\]\\]/g, "\\$&");
   const candidates = new RegExp(tokens.map(escapeRegex).join("\\s+"), "gu");
   let found: RegExpExecArray | null;
   while ((found = candidates.exec(source)) !== null) {
