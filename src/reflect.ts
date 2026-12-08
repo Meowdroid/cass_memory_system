@@ -463,6 +463,12 @@ export async function reflectOnSession(
   reviewedOutcome?: OutcomeRecord,
 ): Promise<ReflectionResult> {
   log(`Reflecting on diary ${diary.id}...`);
+  // Explicitly opt-in, content-free diagnostics for native original-source
+  // acceptance. No transcript, rationale, evidence quote, or model prose is logged.
+  const auditDiagnostic = (phase: string, details: Record<string, unknown>): void => {
+    if (process.env.CASS_REFLECT_AUDIT_DIAGNOSTICS !== "1") return;
+    process.stderr.write(`CASS_REFLECT_AUDIT_DIAGNOSTIC ${JSON.stringify({ phase, ...details })}\n`);
+  };
 
   // Stubbed flow for subprocess E2E tests: CM_REFLECTOR_STUBS contains an array
   // of { deltas } objects. This is only checked when `io` is NOT provided,
@@ -565,6 +571,23 @@ export async function reflectOnSession(
       || (initialIndex.get(a.id)??0)-(initialIndex.get(b.id)??0));
   }
 
+  const auditNeedle = process.env.CASS_REFLECT_AUDIT_NEEDLE?.trim();
+  auditDiagnostic("preflight", {
+    configured: config.prioritizeSourceCorrections === true,
+    sourceContentPresent: !!sessionContent?.trim(),
+    sourceContentChars: sessionContent?.length ?? 0,
+    storedRationaleVisible: existingBullets.includes("Stored rationale (unverified)"),
+    eligibleRuleCount: eligibleForAudit.length,
+    auditPasses,
+    selectedRuleIds: eligibleForAudit.slice(0, auditPasses).map((bullet) => bullet.id),
+    ...(auditNeedle && auditNeedle.length <= 128
+      ? {
+          originalEvidenceContainsNeedle: !!sessionContent?.includes(auditNeedle),
+          promptEvidenceContainsNeedle: reflectorSessionEvidence(sessionContent, config).includes(auditNeedle),
+        }
+      : {}),
+  });
+
   for (let i = 0; i < maxIterations; i++) {
     log(`Reflection iteration ${i + 1}/${maxIterations}`);
 
@@ -584,6 +607,19 @@ export async function reflectOnSession(
         isAudit,
         reviewedOutcome,
       );
+
+      auditDiagnostic("model", {
+        iteration: i + 1,
+        sourceAuditPass: isAudit,
+        auditedRuleId: isAudit ? eligibleForAudit[i]?.id : null,
+        proposedCount: output.deltas.length,
+        proposedTypes: output.deltas.map((delta) => delta.type),
+        proposedReplacementIds: output.deltas
+          .filter((delta) => delta.type === "replace").map((delta) => delta.bulletId),
+        proposedProvenanceIds: output.deltas
+          .filter((delta) => delta.type === "replace" && !!delta.provenanceCorrection)
+          .map((delta) => delta.bulletId),
+      });
 
       // `output.deltas` are strict-mode LLM deltas (see issue #44) — null
       // fields must be collapsed to `undefined` before curation. Additions
@@ -605,6 +641,14 @@ export async function reflectOnSession(
         return [delta];
       });
 
+      auditDiagnostic("validated", {
+        iteration: i + 1,
+        validatedCount: validDeltas.length,
+        rejectedBeforeCurator: output.deltas.length - validDeltas.length,
+        validatedProvenanceIds: validDeltas
+          .filter((delta) => delta.type === "replace" && !!delta.provenanceCorrection)
+          .map((delta) => delta.bulletId),
+      });
       const uniqueDeltas = deduplicateDeltas(validDeltas, allDeltas);
       const duplicatesRemoved = validDeltas.length - uniqueDeltas.length;
 
