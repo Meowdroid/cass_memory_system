@@ -1,0 +1,31 @@
+name: G5 verified original evidence whitespace normalization
+on:
+  push:
+    branches: [fix/g5-original-visible-whitespace-20261208]
+    paths:
+      - src/reflect.ts
+      - test/g5-whitespace-quote-provenance.test.ts
+      - .github/workflows/g5-original-visible-quote-regression.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  original-provenance:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - run: bun install --frozen-lockfile
+      - name: Original native reflector, correction and visible-evidence regressions
+        run: bun test test/reflect.test.ts test/reflect-provenance.test.ts test/provenance-correction.test.ts test/reflection-reviewed-outcome.test.ts test/g5-whitespace-quote-provenance.test.ts --timeout 120000 --isolate
+      - name: Native strict TypeScript
+        run: bun run typecheck
