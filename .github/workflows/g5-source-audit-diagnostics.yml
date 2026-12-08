@@ -5,6 +5,7 @@ on:
     paths:
       - src/reflect.ts
       - test/g5-source-audit-diagnostics.test.ts
+      - test/g5-whitespace-quote-provenance.test.ts
       - .github/workflows/g5-source-audit-diagnostics.yml
   workflow_dispatch:
 permissions:
@@ -26,6 +27,6 @@ jobs:
           bun-version: '1.4.5'
       - run: bun install --frozen-lockfile
       - name: Original correction contract and nonsecret audit telemetry
-        run: bun test test/provenance-correction.test.ts test/g5-source-audit-diagnostics.test.ts --timeout 120000 --isolate
+        run: bun test test/provenance-correction.test.ts test/g5-source-audit-diagnostics.test.ts test/g5-whitespace-quote-provenance.test.ts --timeout 120000 --isolate
       - name: Native CASS source TypeScript strict
         run: bun run typecheck
