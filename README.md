@@ -1946,6 +1946,7 @@ requires the operator to change or unset it.
 | `baseUrl` | _(unset)_ | Custom base URL for OpenAI-compatible gateways (OpenRouter, Z.AI, Azure, etc.) |
 | `disableStructuredOutputs` | `false` | Opt-in escape hatch for OpenAI strict structured-outputs mode. The reflect/audit/validate Zod schemas are written to be strict-compliant, but if you hit `cm reflect` returning zero deltas with "Invalid JSON response" warnings on a particular gateway/model combination (see #47), flipping this to `true` falls back to plain JSON mode while still applying the schemas as a post-hoc validator. Leave `false` unless you've confirmed strict-mode is the failure surface. |
 | `cliCommand` | _(auto-detected)_ | CLI executable name or path. Overrides `CASS_CLI_COMMAND`; otherwise cm looks for `claude`, `codex`, then `gemini`. Keep model selection in `model`, not in this executable name. |
+| `cliReasoningEffort` | _(unset)_ | Optional explicit Codex reasoning level (`low`, `medium`, `high`, `xhigh`). Only accepted by the native Codex CLI. Passed as a separate literal `-c model_reasoning_effort="medium"` argument to every reflection/diary/retry invocation. Other CLIs fail closed rather than silently ignoring it. Does not change the user’s login or interactive Codex settings. |
 | `cliSubprocessCwd` | `"~/.cass-memory/llm-subprocess-cwd"` | Working directory for cm's own LLM subprocesses on `provider: "cli"`. Agent CLIs name their per-project transcript folder after the working directory, so running cm's `claude -p` / `codex` / `gemini` calls in one cm-owned directory keeps every transcript cm generates in a single place that `cm reflect` skips — otherwise cm reads its own prompts back as work sessions and grades its own rules (#76). Must be absolute or `~`-rooted; set to `""` to inherit cm's own working directory (the prompt still carries an internal marker that `reflect` recognises). |
 | `budget.dailyLimit` | `1.00` | Daily threshold for estimated API spend (USD); nonpositive values mean unlimited |
 | `budget.monthlyLimit` | `20.00` | Monthly threshold for estimated API spend (USD); nonpositive values mean unlimited |
@@ -1973,6 +1974,24 @@ set `model` to your intended choice or to `"default"`. Automatic fallback from a
 API provider to a CLI uses the CLI default rather than the API provider's model.
 Codex and Gemini also receive `--model`; custom wrapper scripts must accept or
 forward that option, or use `"model": "default"` to manage selection themselves.
+
+For existing ChatGPT subscription Codex authentication, use the native CLI provider,
+without adding or copying an API key:
+
+```json
+{
+  "provider": "cli",
+  "cliCommand": "codex",
+  "model": "gpt-6-luna",
+  "cliReasoningEffort": "medium"
+}
+```
+
+The installed `codex` must already be signed in through the operator's
+subscription and must be available on the machine running `cm reflect`.
+The subprocess uses the existing `CODEX_HOME` and disables user MCP/config
+loading for the model-only JSON step. No auth is transferred to CI/cloud hosts.
+
 
 #### Scoring Settings
 
