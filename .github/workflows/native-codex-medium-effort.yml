@@ -1,0 +1,33 @@
+name: Native Codex medium reasoning bounded source checks
+on:
+  push:
+    branches: [opencode-native-memory]
+    paths:
+      - '.github/workflows/native-codex-medium-effort.yml'
+      - 'src/llm.ts'
+      - 'src/types.ts'
+      - 'test/codex-native-invocation.test.ts'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  checked-native-argv:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - name: Install frozen dependencies
+        run: bun install --frozen-lockfile
+      - name: Typecheck native CASS
+        run: bun run typecheck
+      - name: Validate Codex literal medium, non-Codex fail-closed, default unchanged
+        run: bun test --isolate test/codex-native-invocation.test.ts
