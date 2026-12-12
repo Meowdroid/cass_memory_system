@@ -610,6 +610,9 @@ export const ConfigSchema = z.object({
   budget: BudgetConfigSchema.prefault({}),
   serve: ServeConfigSchema.prefault({}),
   cliCommand: z.string().min(1).max(256).optional(),
+  // Optional explicit Codex reasoning level for native provider=cli. No shell, env or project config changes.
+  // Do not silently apply this to Claude, Gemini, or arbitrary CLI tools.
+  cliReasoningEffort: z.enum(["low", "medium", "high", "xhigh"]).optional(),
   // Working directory for cm's own LLM subprocesses on `provider: cli` (#76).
   // Agent CLIs name their per-project transcript folder after the cwd, so
   // running in one cm-owned directory keeps every transcript cm generates in a

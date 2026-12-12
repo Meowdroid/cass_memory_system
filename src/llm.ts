@@ -282,12 +282,21 @@ const CLI_TOOL_CONFIGS: Record<string, { flags: string[] }> = {
 };
 
 /** Construct the direct argv; never evaluate model names as shell syntax. */
-export function buildCliInvocation(cmd: string, model?: string): string[] {
+export function buildCliInvocation(cmd: string, model?: string, reasoningEffort?: string): string[] {
   const toolName = path.basename(cmd).replace(/\.(exe|cmd|bat)$/i, "").toLowerCase();
   const toolConfig = CLI_TOOL_CONFIGS[toolName] ?? { flags: [] };
   const args = [cmd, ...toolConfig.flags];
   const selectedModel = model?.trim();
   if (selectedModel && selectedModel !== "default") args.push("--model", selectedModel);
+  if (reasoningEffort !== undefined) {
+    if (toolName !== "codex") {
+      throw new Error("cliReasoningEffort requires the native Codex CLI");
+    }
+    if (!["low", "medium", "high", "xhigh"].includes(reasoningEffort)) {
+      throw new Error("Invalid cliReasoningEffort (low, medium, high, xhigh only)");
+    }
+    args.push("-c", `model_reasoning_effort="${reasoningEffort}"`);
+  }
   return args;
 }
 
@@ -591,6 +600,7 @@ export async function cliGenerateObject<T>(
   timeoutMs?: number,
   cliSubprocessCwd?: string,
   model?: string,
+  cliReasoningEffort?: string,
 ): Promise<{ object: T; usage: LLMUsage }> {
   const operationSignal = llmOperationSignal.getStore();
   operationSignal?.throwIfAborted();
@@ -636,7 +646,7 @@ export async function cliGenerateObject<T>(
   // hitting OS argument length limits on long reflection prompts.
   // Recognize known tools even when cliCommand names an absolute path or a
   // Windows launcher, so Claude retains print mode and MCP isolation (#102).
-  const spawnArgs = buildCliInvocation(cmd, model);
+  const spawnArgs = buildCliInvocation(cmd, model, cliReasoningEffort);
 
   // Per-call subprocess timeout. A full reflector generation (up to 20 detailed
   // deltas) on the CLI path can exceed the old hardcoded 120s and get killed on
@@ -1464,6 +1474,7 @@ export async function generateObjectSafe<T>(
           config.llmTimeoutMs,
           config.cliSubprocessCwd,
           config.model,
+          config.cliReasoningEffort,
         );
         return result.object;
       } catch (err: any) {
@@ -2065,6 +2076,7 @@ export async function llmWithFallback<T>(
           config.llmTimeoutMs,
           config.cliSubprocessCwd,
           model,
+          config.cliReasoningEffort,
         );
         return result.object;
       }
