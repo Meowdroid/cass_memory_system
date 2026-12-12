@@ -31,3 +31,14 @@ jobs:
         run: bun run typecheck
       - name: Validate Codex literal medium, non-Codex fail-closed, default unchanged
         run: bun test --isolate test/codex-native-invocation.test.ts
+      - name: Check pinned official Codex exec flag parsing without login
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --global --no-audit --no-fund @openai/codex@0.174.0
+          codex --version
+          codex exec --help | grep -F -- '--config'
+          codex exec --help | grep -F -- '--ignore-user-config'
+          codex exec --skip-git-repo-check --sandbox read-only --ephemeral --ignore-user-config --model gpt-6-luna -c 'model_reasoning_effort="medium"' --help >/dev/null
+          echo CODEX_NATIVE_LUNA_MEDIUM_FLAGS_PARSE_WITHOUT_AUTH
